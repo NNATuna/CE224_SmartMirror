@@ -5,11 +5,14 @@ ownership remain in mirror_server.py during this structural extraction.
 """
 
 import asyncio
+import tempfile
+from uuid import uuid4
+from backend.controllers.request_session import current_request
+from backend.services.photo_session import PhotoSession
+from backend.transport.protocol import decode_image
+from backend.utils.dates import local_now
+from backend.utils.execution import run_blocking, current_deadline, setting
 import os
-import threading
-import urllib.parse
-import urllib.request
-from typing import Optional
 
 from backend.hardware.camera_service import SCREENSHOT_DIR
 
@@ -17,216 +20,318 @@ from backend.hardware.camera_service import SCREENSHOT_DIR
 class PhotoServiceMixin:
     """Photo sessions, capture payloads, QR images and camera vision."""
 
-    def _save_qr_image_file(self, photo_url: str, qr_filename: str):
-        """Tự động lưu file ảnh mã QR PNG trực tiếp vào thư mục screen_shot/ để xem lại bất cứ lúc nào"""
-        qr_filepath = os.path.join(SCREENSHOT_DIR, qr_filename)
-        try:
-            # 1. Thử dùng thư viện qrcode cục bộ nếu có
-            try:
-                import qrcode
-                img = qrcode.make(photo_url)
-                img.save(qr_filepath)
-                print(f"[📱 QR Saved] Đã lưu file mã QR offline: screen_shot/{qr_filename}")
-                return
-            except ImportError:
-                pass
-
-            # 2. Tải ảnh PNG chất lượng cao từ API QR Code
-            encoded = urllib.parse.quote(photo_url)
-            api_url = f"https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=8&data={encoded}"
-            req = urllib.request.Request(api_url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=4.0) as resp:
-                if resp.status == 200:
-                    with open(qr_filepath, 'wb') as f:
-                        f.write(resp.read())
-                    print(f"[📱 QR Saved] Đã lưu file ảnh mã QR vào: screen_shot/{qr_filename}")
-        except Exception as e:
-            print(f"[!] Không thể lưu file mã QR ({qr_filename}): {e}")
+    def photo_base_url(self):
+        access = getattr(self, 'access', None)
+        host = access.settings.http_host if access and access.settings.http_host in ('127.0.0.1', 'localhost', '::1') else self.lan_ip
+        if ':' in host: host = '[' + host + ']'
+        return os.getenv('PHOTO_PUBLIC_BASE_URL', f'http://{host}:{self.http_port}').rstrip('/')
 
     def _build_photo_payload(self, filename: str, image_url: str) -> dict:
-        """Tạo gói tin PHOTO_CAPTURED chuẩn kèm link xem và tải ảnh qua QR Code nội bộ"""
-        photo_url = f"http://{self.lan_ip}:{self.http_port}/view/{filename}"
-        raw_photo_url = f"http://{self.lan_ip}:{self.http_port}/photo/{filename}"
-        qr_filename = f"qr_{os.path.splitext(filename)[0]}.png"
-        qr_url = f"http://{self.lan_ip}:{self.http_port}/photo/{qr_filename}"
+        from backend.transport.access import AccessPolicy
+        access = getattr(self, 'access', None)
+        if access is None:
+            self.access = access = AccessPolicy()
+        base = self.photo_base_url()
+        signed = access.link('/view/' + filename, 'photo', filename)
+        query = signed.split('?', 1)[1]
+        return {'action': 'PHOTO_CAPTURED', 'image_url': image_url, 'filename': filename,
+                'photo_url': base + signed, 'raw_photo_url': base + '/photo/' + filename + '?' + query,
+                'qr_url': base + '/qr/' + filename + '?' + query,
+                'lan_ip': self.lan_ip, 'http_port': self.http_port}
 
-        # Tự động lưu file mã QR vào screen_shot/ trên luồng chạy ngầm
-        threading.Thread(target=self._save_qr_image_file, args=(photo_url, qr_filename), daemon=True).start()
+    async def _publish_vision(self, result, image_url=None):
+        self._ensure_current_request()
+        if not isinstance(result, dict):
+            result = {}
+        detections = result.get('detections')
+        if not isinstance(detections, list):
+            detections = []
+        detections = [{'label': item['label']} for item in detections
+                      if isinstance(item, dict) and isinstance(item.get('label'), str) and item['label'].strip()]
+        status = result.get('status', 'available' if detections else 'unavailable')
+        if status not in ('available', 'empty', 'unavailable'):
+            status = 'unavailable'
+        if status == 'unavailable':
+            detections = []
+        elif not detections:
+            status = 'empty'
+        summary = result.get('summary') or ('Không nhận diện được vật thể.' if status != 'available' else 'Đã phân tích hình ảnh.')
+        await self.broadcast({'action': 'VISION_RESULT', 'status': status, 'source': result.get('source', 'gemini_vision'),
+                              'observed_at': result.get('observed_at', local_now().isoformat()),
+                              'detections': detections, 'summary': summary, 'image_url': image_url})
+        await self._speak_response(summary)
 
-        return {
-            "action": "PHOTO_CAPTURED",
-            "image_url": image_url,
-            "filename": filename,
-            "photo_url": photo_url,
-            "raw_photo_url": raw_photo_url,
-            "qr_filename": qr_filename,
-            "qr_url": qr_url,
-            "lan_ip": self.lan_ip,
-            "http_port": self.http_port
-        }
+    async def analyze_client_vision(self, data_url):
+        fd, filepath = tempfile.mkstemp(prefix='vision-', suffix='.jpg', dir=SCREENSHOT_DIR)
+        os.close(fd)
+        try:
+            def save_vision():
+                content = decode_image(data_url)
+                # r+b never recreates a file already removed by cancellation cleanup.
+                with open(filepath, 'r+b') as file: file.write(content)
+            await run_blocking(save_vision, key='photo.disk', timeout=6)
+            if self.ai and self.ai.is_api_active():
+                result = await asyncio.wait_for(self.ai.analyze_vision_with_gemini(filepath), timeout=20)
+            else:
+                result = {'status': 'unavailable', 'summary': 'Chưa kết nối được dịch vụ nhận diện hình ảnh.'}
+            await self._publish_vision(result, data_url)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self._publish_vision({'status': 'unavailable', 'summary': 'Không thể nhận diện hình ảnh lúc này.'})
+        finally:
+            try:
+                os.unlink(filepath)
+            except OSError:
+                pass
 
-    async def search_camera_vision(self):
-        """
-        ACTION 'SEARCH (camera)':
-        Mở Camera Live Preview toàn màn hình để người dùng giơ đồ vật trước camera.
-        Hiển thị lưới ngắm laser radar quét đồ vật, sau đó tự động chụp frame gửi Gemini Vision phân tích.
-        """
-        self.current_state = 1
-        await self.broadcast({
-            "action": "SEARCH",
-            "target": "camera"
-        })
-        print(f"[-> Action SEARCH (camera)] Mở Camera Live Preview toàn màn hình để quét đồ vật...")
+    async def search_camera_vision(self, backend_fallback=False):
+        self._ensure_current_request()
+        request = self._request
+        if not backend_fallback and self.clients:
+            if request:
+                request.vision_fallback_used = False
+            await self.broadcast({'action': 'SEARCH', 'target': 'camera'})
+            return
+        if request and getattr(request, 'vision_fallback_used', False):
+            return
+        if request:
+            request.vision_fallback_used = True
+        try:
+            if not self.camera:
+                raise RuntimeError('Camera unavailable')
+            capture = await run_blocking(self.camera.capture_photo, 'vision', save=False, key='camera', timeout=8)
+            self._ensure_current_request()
+            if not capture.get('success') or not capture.get('data_url'):
+                raise RuntimeError('Capture failed')
+            await self.analyze_client_vision(capture['data_url'])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self._publish_vision({'status': 'unavailable',
+                                       'summary': 'Không thể chụp hoặc nhận diện hình ảnh bằng camera tại gương.'})
 
-        # Fallback: Nếu không có client nào kết nối, đợi 3.0s để người dùng kịp đưa đồ vật vào rồi dùng OpenCV chụp
-        if not self.clients and self.camera and self.camera.is_available():
-            await asyncio.sleep(3.0)
-            res = await asyncio.to_thread(self.camera.capture_photo, "vision")
-            if res.get("success") and res.get("data_url"):
-                captured_filepath = res.get("filepath")
-                detections = None
-                summary = "Đã phân tích các vật thể trong khung hình:"
-                if self.ai and self.ai.is_api_active():
-                    v_res = await self.ai.analyze_vision_with_gemini(captured_filepath)
-                    detections = v_res.get("detections")
-                    summary = v_res.get("summary") or summary
-                if not detections:
-                    detections = [
-                        {"label": "Vật thể trước gương", "confidence": "95%"},
-                        {"label": "Khuôn mặt người dùng", "confidence": "98%"}
-                    ]
-                await self.broadcast({
-                    "action": "VISION_RESULT",
-                    "detections": detections,
-                    "image_url": res["data_url"]
-                })
-                if self.tts and summary:
-                    self.tts.speak(summary, wait=False, on_finish=self._create_tts_finish_callback())
+    def _photo_current(self, session):
+        return getattr(self, '_photo_session', None) is session and not session.cancelled.is_set()
+
+    async def _photo_state(self, session, state):
+        if not self._photo_current(session):
+            return False
+        session.state = state
+        self.photo_mode_active = state not in ('completed', 'failed', 'cancelled')
+        await self.broadcast({'action': 'PHOTO_STATE', 'photo_session_id': session.session_id,
+                              'owner_client_id': session.owner_id, 'photo_state': state})
+        return True
+
+    def _finish_photo_resources(self, session):
+        if session.timeout_task and session.timeout_task is not asyncio.current_task():
+            session.timeout_task.cancel()
+        if getattr(self, '_photo_session', None) is not session:
+            return
+        self._photo_timeout_task = None
+        if self.mic and hasattr(self.mic, 'stop_photo_mode'):
+            self.mic.stop_photo_mode()
+
+    async def _photo_failed(self, session, message):
+        if not self._photo_current(session):
+            return
+        await self._photo_state(session, 'failed')
+        with session.lock:
+            session.cancelled.set()
+            if session.filename:
+                try: os.unlink(os.path.join(SCREENSHOT_DIR, session.filename))
+                except FileNotFoundError: pass
+        self._finish_photo_resources(session)
+        await self.broadcast({'action': 'PHOTO_FAILED', 'photo_session_id': session.session_id,
+                              'photo_state': 'failed', 'response_text': message})
+
+    def photo_snapshot(self):
+        session = getattr(self, '_photo_session', None)
+        if not session:
+            return None
+        result = {'photo_session_id': session.session_id, 'photo_state': session.state,
+                  'owner_client_id': session.owner_id}
+        if session.state == 'completed' and session.filename:
+            payload = self._build_photo_payload(session.filename, '')
+            payload['image_url'] = payload['raw_photo_url']
+            result['result'] = payload
+        return result
 
     async def open_photo_preview(self):
-        """
-        Mở Camera Live Preview ở trạng thái CHỜ TẠO DÁNG:
-        - Màn hình hiển thị live stream camera toàn màn hình liên tục.
-        - Giữ nguyên camera cho đến khi người dùng nói 'Chụp ảnh' để đếm ngược hoặc 'Hủy' để tắt.
-        - Mở micro ở chế độ lắng nghe liên tục, không cần hô lại 'Hey Mirror'.
-        """
-        self.current_state = 1
+        self._ensure_current_request()
+        if self.photo_mode_active:
+            await self.cancel_photo_mode(speak=False)
+        ids = getattr(self, '_client_ids', {})
+        owner = next((ids[client] for client in ids if client in self.clients), None)
+        session = PhotoSession(owner_id=owner, capture_source='frontend' if owner else 'backend')
+        self._photo_session = session
         self.photo_mode_active = True
-
-        # Hủy worker timeout cũ nếu đang chạy
-        if self._photo_timeout_task and not self._photo_timeout_task.done():
-            self._photo_timeout_task.cancel()
-            self._photo_timeout_task = None
-
-        # Kích hoạt micro lắng nghe liên tục cho chế độ chụp ảnh
-        if self.mic:
-            if hasattr(self.mic, "start_photo_mode"):
-                self.mic.start_photo_mode(timeout_sec=60.0)
-            elif hasattr(self.mic, "start_continuous_listening"):
-                self.mic.start_continuous_listening(timeout_sec=60.0)
-
-        prompt_text = "Đang mở camera soi gương... Hãy thoải mái tạo dáng và nói 'Chụp ảnh' khi sẵn sàng, hoặc 'Hủy' để tắt."
-        await self.broadcast({
-            "action": "OPEN_PHOTO_PREVIEW",
-            "text": prompt_text,
-            "response_text": prompt_text
-        })
+        self.current_state = 1
+        if self.mic and hasattr(self.mic, 'start_photo_mode'):
+            self.mic.start_photo_mode(timeout_sec=60.)
+        await self.broadcast({'action': 'OPEN_PHOTO_PREVIEW', 'photo_session_id': session.session_id,
+                              'owner_client_id': owner, 'photo_state': 'opening',
+                              'response_text': 'Đang mở camera. Nói chụp ảnh khi sẵn sàng hoặc hủy để thoát.'})
+        if not self._photo_current(session):
+            return
+        if owner is None:
+            await self._photo_state(session, 'previewing')
+        if not self._photo_current(session):
+            return
         if self.tts:
-            self.tts.speak("Đang mở camera soi gương. Hãy tạo dáng và nói Chụp ảnh khi sẵn sàng nhé!", wait=False, on_finish=self._create_tts_finish_callback())
-        print("[📸 Camera] Đã mở Camera Live Preview (Chờ tạo dáng). Camera sẽ giữ nguyên cho đến khi bạn nói 'Chụp ảnh' hoặc 'Hủy'...")
+            await self._speak_response('Nói chụp ảnh khi sẵn sàng hoặc hủy để thoát.')
+        if not self._photo_current(session):
+            return
 
-        # Worker tự động hủy chế độ chụp ảnh sau 60 giây nếu không có lệnh chụp/hủy
-        async def _photo_timeout_worker():
+        async def timeout():
+            token = current_request.set(None)
+            timing = current_deadline.set(None)
             try:
-                await asyncio.sleep(60.0)
-                if self.photo_mode_active:
-                    print("[⏱️ Timeout] Quá 60s không nhận được thao tác chụp, tự động tắt camera preview.")
+                await asyncio.sleep(setting('PHOTO_TIMEOUT', 60))
+                if self._photo_current(session) and self.photo_mode_active:
                     await self.cancel_photo_mode(timeout=True)
             except asyncio.CancelledError:
                 pass
+            finally:
+                current_deadline.reset(timing)
+                current_request.reset(token)
+        session.timeout_task = asyncio.create_task(timeout())
+        self._photo_timeout_task = session.timeout_task
 
-        if self._loop and self._loop.is_running():
-            self._photo_timeout_task = self._loop.create_task(_photo_timeout_worker())
-        else:
-            self._photo_timeout_task = asyncio.create_task(_photo_timeout_worker())
+    def _accept_photo_message(self, data, client_id):
+        session = getattr(self, '_photo_session', None)
+        if not session or not self._photo_current(session) or not self.photo_mode_active:
+            return None
+        if data.get('photo_session_id') != session.session_id or client_id != session.owner_id:
+            return None
+        return session
 
-    async def start_photo_countdown(self, countdown: int = 3):
-        """
-        Kích hoạt đếm ngược 3-2-1 sau khi người dùng ra lệnh bằng giọng nói:
-        - Tắt trạng thái chờ tạo dáng.
-        - Tắt chế độ nghe liên tục của micro.
-        - Gửi lệnh bắt đầu đếm ngược tới giao diện gương.
-        """
-        if self._photo_timeout_task and not self._photo_timeout_task.done():
-            self._photo_timeout_task.cancel()
-            self._photo_timeout_task = None
-
-        self.photo_mode_active = False
-
-        # Tắt chế độ nghe liên tục của camera
-        if self.mic:
-            if hasattr(self.mic, "stop_photo_mode"):
-                self.mic.stop_photo_mode()
-            elif hasattr(self.mic, "stop_continuous_listening"):
-                self.mic.stop_continuous_listening()
-
-        await self.broadcast({
-            "action": "START_PHOTO_COUNTDOWN",
-            "countdown": countdown,
-            "text": "Bắt đầu chụp, ba, hai, một..."
-        })
-        print(f"[📸 Camera] Nhận lệnh chụp! Đang đếm ngược {countdown}s...")
-
-        # Fallback OpenCV nếu không có client kết nối
-        if not self.clients and self.camera and self.camera.is_available():
-            wait_time = max(0.1, (countdown * 1.0) - 0.4)
-            await asyncio.sleep(wait_time)
-            result = await asyncio.to_thread(self.camera.capture_photo, "photo")
-            if result.get("success") and result.get("data_url"):
-                await asyncio.sleep(0.4)
-                payload = self._build_photo_payload(result["filename"], result["data_url"])
-                await self.broadcast(payload)
-                print(f"[-> Action TAKE_PHOTO] Đã chụp ảnh fallback từ OpenCV: screen_shot/{result['filename']}")
-                print(f"[📱 QR Photo] Quét mã để xem & tải ảnh tại: {payload['photo_url']}")
-            else:
-                print(f"[!] Chụp ảnh webcam thất bại: {result.get('error')}")
-
-    async def cancel_photo_mode(self, timeout: bool = False, speak: bool = True):
-        """
-        Hủy chế độ chụp ảnh khi người dùng nói 'Hủy', 'Thôi', hoặc hết 60s timeout,
-        hoặc khi chuyển sang lệnh khác.
-        """
-        # Bảo vệ idempotent: Nếu photo_mode đã tắt rồi thì không làm gì cả, chống lặp vô tận
-        if not self.photo_mode_active and not timeout:
+    async def handle_photo_message(self, data, client_id):
+        session = self._accept_photo_message(data, client_id)
+        if not session:
             return
+        action = data.get('action')
+        if action == 'PHOTO_PREVIEW_READY' and session.state == 'opening':
+            session.capture_source = 'frontend' if data.get('success') is True else 'backend'
+            await self._photo_state(session, 'previewing')
+        elif action == 'PHOTO_CAPTURE_STARTED' and session.state == 'counting_down':
+            await self._photo_state(session, 'capturing')
+        elif action == 'CLIENT_PHOTO_CAPTURED' and session.state == 'capturing':
+            await self._save_client_photo(session, data.get('data_url'))
+        elif action == 'TRIGGER_BACKEND_CAPTURE' and session.state in ('counting_down', 'capturing'):
+            await self._capture_backend_photo(session)
+        elif action == 'CANCEL_PHOTO':
+            await self.cancel_photo_mode(speak=False)
 
-        if self._photo_timeout_task and not self._photo_timeout_task.done():
-            self._photo_timeout_task.cancel()
-            self._photo_timeout_task = None
+    async def start_photo_countdown(self, countdown=3):
+        session = getattr(self, '_photo_session', None)
+        if not session or not self._photo_current(session) or session.state != 'previewing':
+            return
+        countdown = max(1, min(10, int(countdown)))
+        await self._photo_state(session, 'counting_down')
+        if not self._photo_current(session):
+            return
+        await self.broadcast({'action': 'START_PHOTO_COUNTDOWN', 'countdown': countdown,
+                              'photo_session_id': session.session_id, 'owner_client_id': session.owner_id})
+        if session.owner_id is None:
+            async def capture():
+                token = current_request.set(None)
+                timing = current_deadline.set(session.deadline)
+                try:
+                    await asyncio.sleep(countdown)
+                    await self._capture_backend_photo(session)
+                except asyncio.CancelledError:
+                    pass
+                finally:
+                    current_deadline.reset(timing)
+                    current_request.reset(token)
+            session.task = asyncio.create_task(capture())
 
+    async def _capture_backend_photo(self, session):
+        if not self._photo_current(session) or session.state not in ('counting_down', 'capturing'):
+            return
+        session.task = asyncio.current_task()
+        await self._photo_state(session, 'capturing')
+        try:
+            if not self.camera:
+                raise RuntimeError('Camera unavailable')
+            result = await run_blocking(self.camera.capture_photo, 'photo', save=False, key='camera', timeout=8)
+            if not self._photo_current(session):
+                return
+            if not result.get('success') or not result.get('data_url'):
+                raise RuntimeError('Capture failed')
+            # Re-save into a session-specific file and wait for acknowledgement.
+            await self._save_client_photo(session, result['data_url'])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self._photo_failed(session, 'Không thể chụp và lưu ảnh bằng camera tại gương.')
+
+    async def _save_client_photo(self, session, data_url):
+        if not self._photo_current(session) or session.state != 'capturing':
+            return
+        session.task = asyncio.current_task()
+        await self._photo_state(session, 'saving')
+        filename = f'photo_{session.session_id}.jpg'
+        session.filename = filename
+        filepath = os.path.join(SCREENSHOT_DIR, filename)
+        def save():
+            if not isinstance(data_url, str) or not data_url.startswith('data:image/jpeg;base64,'):
+                raise ValueError('Expected JPEG data URL')
+            content = decode_image(data_url)
+            import shutil
+            if shutil.disk_usage(SCREENSHOT_DIR).free < int(os.getenv('PHOTO_MIN_FREE_MB', '128')) * 1024**2:
+                raise OSError('Insufficient free space for photo')
+            if not content:
+                raise ValueError('Empty photo')
+            fd, temporary = tempfile.mkstemp(prefix='photo-', suffix='.tmp', dir=SCREENSHOT_DIR)
+            try:
+                with os.fdopen(fd, 'wb') as file:
+                    file.write(content)
+                with session.lock:
+                    if session.cancelled.is_set():
+                        return
+                    os.replace(temporary, filepath)
+            finally:
+                if os.path.exists(temporary):
+                    os.unlink(temporary)
+        try:
+            await run_blocking(save, key='photo.disk', timeout=setting('PHOTO_SAVE_TIMEOUT', 6))
+            if not self._photo_current(session):
+                return
+            payload = self._build_photo_payload(filename, data_url)
+            await self._photo_state(session, 'completed')
+            self._finish_photo_resources(session)
+            await self.broadcast({**payload, 'photo_session_id': session.session_id,
+                                  'photo_state': 'completed', 'status': 'available'})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            await self._photo_failed(session, 'Không lưu được ảnh. Chưa có ảnh được xác nhận thành công.')
+
+    async def cancel_photo_mode(self, timeout=False, speak=True):
+        session = getattr(self, '_photo_session', None)
+        if not session or session.state in ('completed', 'failed', 'cancelled'):
+            return
+        with session.lock:
+            session.cancelled.set()
+            session.state = 'cancelled'
+            if session.filename:
+                try:
+                    os.unlink(os.path.join(SCREENSHOT_DIR, session.filename))
+                except OSError:
+                    print('[Photo] Could not remove cancelled file')
         self.photo_mode_active = False
-
-        # Tắt chế độ nghe liên tục của camera
-        if self.mic:
-            if hasattr(self.mic, "stop_photo_mode"):
-                self.mic.stop_photo_mode()
-            elif hasattr(self.mic, "stop_continuous_listening"):
-                self.mic.stop_continuous_listening()
-
-        cancel_text = "Đã tự động tắt camera do không có thao tác." if timeout else "Đã hủy chụp ảnh."
-        await self.broadcast({
-            "action": "CANCEL_PHOTO",
-            "text": cancel_text
-        })
+        if session.task and session.task is not asyncio.current_task():
+            session.task.cancel()
+        self._finish_photo_resources(session)
+        text = 'Đã tự động hủy chụp ảnh do hết thời gian chờ.' if timeout else 'Đã hủy chụp ảnh.'
+        await self.broadcast({'action': 'CANCEL_PHOTO', 'photo_session_id': session.session_id,
+                              'photo_state': 'cancelled', 'text': text})
         if self.tts:
             self.tts.stop()
-            if speak:
-                self.tts.speak(cancel_text, wait=False, on_finish=self._create_tts_finish_callback())
-        print(f"[📸 Camera] {cancel_text}")
+        if speak:
+            await self._speak_response(text)
 
-    async def take_photo(self, countdown: int = 3, preview_url: Optional[str] = None):
-        """
-        ACTION 'TAKE_PHOTO':
-        Mở chế độ chụp ảnh: Mở camera preview chờ người dùng tạo dáng và ra lệnh bằng giọng nói.
-        """
+    async def take_photo(self, countdown=3, preview_url=None):
         await self.open_photo_preview()

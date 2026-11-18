@@ -1,0 +1,7 @@
+# ARM/Linux wheels and PortAudio must be available for the target Python version.
+opencv-python-headless>=4.8
+sounddevice>=0.4.6
+scipy>=1.11
+openwakeword>=0.4
+onnxruntime>=1.16
+sherpa-onnx>=1.10

@@ -89,15 +89,18 @@ class VisionPopup {
 
         if (this.tagContainer) {
             this.tagContainer.innerHTML = "";
-            const detections = data.detections || [
-                { label: "Vật thể trước gương", confidence: "95%" },
-                { label: "Khuôn mặt người dùng", confidence: "98%" }
-            ];
+            const detections = Array.isArray(data.detections) ? data.detections : [];
+            if (!detections.length) {
+                const message = document.createElement("div");
+                message.className = "vision-tag-item";
+                message.textContent = data.summary || "Chưa có kết quả nhận diện.";
+                this.tagContainer.appendChild(message);
+            }
 
             detections.forEach((item) => {
                 const tag = document.createElement("div");
                 tag.className = "vision-tag-item";
-                tag.innerHTML = `<span class="tag-icon">🎯</span> <span class="tag-label">${item.label}</span> <span class="tag-conf">${item.confidence || ""}</span>`;
+                tag.textContent = "🎯 " + (item.label || "");
                 this.tagContainer.appendChild(tag);
             });
         }

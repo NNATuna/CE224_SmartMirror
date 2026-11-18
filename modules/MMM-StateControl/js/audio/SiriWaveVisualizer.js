@@ -20,6 +20,13 @@ class BottomBarSiriWave {
         this.running = false;
         this.animId = null;
         this.phase = 0;
+        this.maxFps = Math.max(1, Math.min(60, options.maxFps || 30));
+        this.wanted = false;
+        this._visibility = () => {
+            if (document.hidden) this._pause();
+            else if (this.wanted) this.start();
+        };
+        document.addEventListener("visibilitychange", this._visibility);
         this.lastTime = performance.now();
 
         this.resize(this.width, this.height);
@@ -42,12 +49,17 @@ class BottomBarSiriWave {
     }
 
     start() {
-        if (this.running) return;
+        this.wanted = true;
+        if (this.running || document.hidden) return;
         this.running = true;
         this.lastTime = performance.now();
 
         const render = (now) => {
             if (!this.running) return;
+            if (now - this.lastTime < 1000 / this.maxFps) {
+                this.animId = requestAnimationFrame(render);
+                return;
+            }
             const dt = Math.min(Math.max((now - this.lastTime) * 0.001, 0.001), 0.1);
             this.lastTime = now;
 
@@ -61,6 +73,16 @@ class BottomBarSiriWave {
     }
 
     stop() {
+        this.wanted = false;
+        this._pause();
+    }
+
+    destroy() {
+        this.stop();
+        document.removeEventListener("visibilitychange", this._visibility);
+    }
+
+    _pause() {
         this.running = false;
         if (this.animId) {
             cancelAnimationFrame(this.animId);

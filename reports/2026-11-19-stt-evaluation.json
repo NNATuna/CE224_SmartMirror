@@ -1,0 +1,207 @@
+{
+  "load_seconds": 1.8617599710000832,
+  "rows": [
+    {
+      "file": "test/last_command.wav",
+      "sha256": "1324f51056a7f429c83c7d2703bb3e40a832ac35918fe301be0a67d6d23daaa4",
+      "duration": 2.0,
+      "latency": 0.08049325100000715,
+      "rtf": 0.040246625500003574,
+      "text": "mở nhạc sơn tùng mtp",
+      "peak": 0.3104248046875,
+      "rms": 0.042519986629486084
+    },
+    {
+      "file": "test/recorded_test.wav",
+      "sha256": "70752c1bdf9ec1428e180e34b81ab3f6f1167144f08872f74ecf405be842be6a",
+      "duration": 2.8,
+      "latency": 0.11792719899995063,
+      "rtf": 0.042116856785696655,
+      "text": "một hai ba bốn năm sáu bảy",
+      "peak": 0.166351318359375,
+      "rms": 0.030156485736370087
+    },
+    {
+      "file": "test/records/latest.wav",
+      "sha256": "16fe7751bb4b77c2073e46b16cc11c67b86e04864b73f389b1e5ee468fe81a3a",
+      "duration": 36.32,
+      "latency": 2.073062915999799,
+      "rtf": 0.05707772345814424,
+      "text": "alo alo nó phải lô thành file mà nó không phát ra đây đâu cái file này nó chỉ này thôi đúng không sau khi nào cho anh lo hết chỉ có code đó hoặc là mày nhử nó viết là gì nó có tét loa cái loa mà nó còn có thì nó thật kỹ nó có thể chạy qua nó sẽ có được cái máy à",
+      "peak": 0.999969482421875,
+      "rms": 0.053226079791784286
+    },
+    {
+      "file": "test/records/mic_20261025_152858.wav",
+      "sha256": "6263ac7bedd3bc4787cc3994550f8f3b3c32fd3b11cdfc78efa628d2d54b92b5",
+      "duration": 7.52,
+      "latency": 0.2599607349998223,
+      "rtf": 0.034569246675508286,
+      "text": "thời gian con nghe được rồi em hở",
+      "peak": 0.13433837890625,
+      "rms": 0.027028534561395645
+    },
+    {
+      "file": "test/records/mic_20261025_152916.wav",
+      "sha256": "34b5641952f15acc103f2afce1066db57976f5f1519167db28f3fb06d6ee3bda",
+      "duration": 1.84,
+      "latency": 0.06393344400021306,
+      "rtf": 0.03474643695663753,
+      "text": "em chưa",
+      "peak": 0.110687255859375,
+      "rms": 0.024142973124980927
+    },
+    {
+      "file": "test/records/mic_20261025_153507.wav",
+      "sha256": "520ade26e7b66926a613db11c4b079d8861bf60b5f96ebdb7573c939409ced5b",
+      "duration": 3.6,
+      "latency": 0.13526260199978424,
+      "rtf": 0.037572944999940065,
+      "text": "một hai ba bốn năm sáu bảy tám chín mười",
+      "peak": 0.176361083984375,
+      "rms": 0.02832888625562191
+    },
+    {
+      "file": "test/records/mic_20261025_153558.wav",
+      "sha256": "06e8b4c9d07bb0ad7c6d274dc09f48f9154a95971aa0634182db71219694e449",
+      "duration": 1.6,
+      "latency": 0.0869136480000634,
+      "rtf": 0.05432103000003963,
+      "text": "hay như là",
+      "peak": 0.06671142578125,
+      "rms": 0.023623282089829445
+    },
+    {
+      "file": "test/records/mic_20261027_153850.wav",
+      "sha256": "d087bf48a328c2498bd35cde67048e919b0f6fdf0a5d808db98393ae3f5bc966",
+      "duration": 5.04,
+      "latency": 0.18928800599996976,
+      "rtf": 0.037557144047613046,
+      "text": "alo alo",
+      "peak": 0.999969482421875,
+      "rms": 0.10677240043878555
+    },
+    {
+      "file": "test/records/mic_20261027_153910.wav",
+      "sha256": "a736c0cbf278651507c083d3af1fb6aa2b3c06bf267035a17c3adf7607bc3071",
+      "duration": 5.04,
+      "latency": 0.17083294899975954,
+      "rtf": 0.03389542638884118,
+      "text": "alo alo",
+      "peak": 0.3328857421875,
+      "rms": 0.03856072574853897
+    },
+    {
+      "file": "test/records/mic_20261027_153948.wav",
+      "sha256": "874d4a7a4e6f0a72c60c9547ed282a224ae028a30fbae04b54381d2243658c88",
+      "duration": 9.12,
+      "latency": 0.3331247529999928,
+      "rtf": 0.0365268369517536,
+      "text": "alo alo alo nãy nó nhảy ra cho",
+      "peak": 0.999969482421875,
+      "rms": 0.08022043108940125
+    }
+  ],
+  "silence": [
+    {
+      "seconds": 2,
+      "text": "và",
+      "latency": 0.06721175300026516
+    },
+    {
+      "seconds": 5,
+      "text": "",
+      "latency": 0.19674244299994825
+    }
+  ],
+  "max_rss_mib": 466.90625,
+  "silence_hybrid_local": [
+    {
+      "seconds": 0.5,
+      "text": "",
+      "latency": 0.06511435199990956
+    },
+    {
+      "seconds": 1,
+      "text": "đúng",
+      "latency": 0.05711335700016207
+    },
+    {
+      "seconds": 2,
+      "text": "và",
+      "latency": 0.06692163700017772
+    },
+    {
+      "seconds": 2,
+      "text": "và",
+      "latency": 0.10763337400021555
+    },
+    {
+      "seconds": 2,
+      "text": "và",
+      "latency": 0.09994612099990263
+    },
+    {
+      "seconds": 3,
+      "text": "",
+      "latency": 0.1291841629999908
+    },
+    {
+      "seconds": 5,
+      "text": "",
+      "latency": 0.19384071800004676
+    }
+  ],
+  "evaluation_date": "2026-11-19",
+  "hardware": "Raspberry Pi 5 Model B Rev 1.0, aarch64, 4 CPUs",
+  "python": "3.13.5",
+  "packages": {
+    "sherpa-onnx": "1.13.8",
+    "onnxruntime": "1.31.0",
+    "numpy": "2.5.4",
+    "SpeechRecognition": "3.17.0",
+    "google-genai": "2.31.0"
+  },
+  "configuration": {
+    "provider": "auto",
+    "local_threads": 4,
+    "local_decoder": "greedy_search",
+    "local_sample_rate": 16000,
+    "local_feature_dim": 80,
+    "local_provider": "cpu",
+    "voice_threshold": 0.038,
+    "mic_software_gain": 1.8,
+    "silence_timeout_default": 0.6
+  },
+  "methodology": "One decode per unique WAV by SHA256, wakeword-only recording excluded. LocalSTT loaded directly via runpy to isolate model from eager backend.voice package imports. No cloud calls, live capture, frontend or concurrent workload measured. The 36.32-second sample exceeds the default 15-second production capture limit. Silence checks also run against actual HybridSTT(provider=local), with package initialization bypassed and cloud keys empty for that process.",
+  "source_sha256": {
+    "backend/voice/local_stt.py": "495900b5e2949f4c5919100aecc0d4a2667ff210da64a2497f0239d8439cc231",
+    "backend/voice/stt_service.py": "c85e1b7f4b8e5e71a751f434ad187a5f621b20d29db43a60270df61b0a79a642",
+    "backend/voice/audio_recorder.py": "6fc21024a242e1d781fbe9604c008e4c91b638868d07006a98399d5f61b0efed"
+  },
+  "model_sha256": {
+    "models/stt/bpe.model": "002894e7a82d80ffa5e25008ec8c5496159db804005e2103de96b01b4c13d445",
+    "models/stt/decoder-epoch-20-avg-10.int8.onnx": "b491630c33e76146b7296ab68cee5ae3a8d572732d36a552ee231d4419e06d32",
+    "models/stt/encoder-epoch-20-avg-10.int8.onnx": "8ef5286dd427eb108055c2ddc1982aa31e544706072d5ea228729292dacade68",
+    "models/stt/joiner-epoch-20-avg-10.int8.onnx": "7311d2e17b810ecea515d79c71cc4668af8759256a06fa01d27047772320c821",
+    "models/stt/tokens.txt": "130879ce6a5814acd33eb06afb4add7551a1e695ad56a81751770dd9ed3b0ac9"
+  },
+  "summary": {
+    "unique_files": 10,
+    "audio_seconds": 74.88,
+    "decode_seconds": 3.5107995029993617,
+    "weighted_rtf": 0.04688567712338892
+  },
+  "hybrid_sample_observations": [
+    {
+      "file": "test/last_command.wav",
+      "text": "mở nhạc sơn tùng mtp",
+      "latency": 0.10083525299978646
+    },
+    {
+      "file": "test/recorded_test.wav",
+      "text": "một hai ba bốn năm sáu bảy năm",
+      "latency": 0.12340900999970472
+    }
+  ]
+}

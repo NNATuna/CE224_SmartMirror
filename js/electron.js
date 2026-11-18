@@ -2,6 +2,7 @@
 
 const electron = require("electron");
 const core = require("./app");
+const { sameOrigin, allowPermission } = require("./electron_security");
 const Log = require("./logger");
 const { applyElectronSwitches } = require("./electron_helper");
 
@@ -67,6 +68,9 @@ function createWindow () {
 	electronOptionsDefaults.fullscreen = true;
 
 	const electronOptions = Object.assign({}, electronOptionsDefaults, config.electronOptions);
+	electronOptions.webPreferences = { ...electronOptionsDefaults.webPreferences,
+		...electronOptions.webPreferences, contextIsolation: true, nodeIntegration: false,
+		webSecurity: true, sandbox: true };
 
 	if (process.env.MOCK_DATE !== undefined) {
 		// if we are running tests and we want to mock the current date
@@ -102,7 +106,12 @@ function createWindow () {
 
 	let address = (config.address === void 0) | (config.address === "") | (config.address === "0.0.0.0") | (config.address === "::") ? (config.address = "localhost") : config.address;
 	const port = process.env.MM_PORT || config.port;
-	mainWindow.loadURL(`${prefix}${address}:${port}`);
+	const mirrorUrl = `${prefix}${address}:${port}`;
+	mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+	mainWindow.webContents.on("will-navigate", (event, url) => {
+		if (!sameOrigin(url, mirrorUrl)) event.preventDefault();
+	});
+	mainWindow.loadURL(mirrorUrl);
 
 	// Open the DevTools if run with "node --run start:dev"
 	if (process.argv.includes("dev")) {
@@ -138,13 +147,12 @@ function createWindow () {
 		callback({ responseHeaders: curHeaders });
 	});
 
-	// Tự động cấp quyền truy cập Camera & Microphone cho MagicMirror Smart Mirror
-	mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback) => {
-		callback(true);
+	mainWindow.webContents.session.setPermissionRequestHandler((webContents, permission, callback, details) => {
+		callback(webContents === mainWindow.webContents &&
+			allowPermission(permission, details.requestingUrl, mirrorUrl, details));
 	});
-	if (mainWindow.webContents.session.setPermissionCheckHandler) {
-		mainWindow.webContents.session.setPermissionCheckHandler(() => true);
-	}
+	mainWindow.webContents.session.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) =>
+		webContents === mainWindow.webContents && allowPermission(permission, requestingOrigin, mirrorUrl, details));
 
 	mainWindow.once("ready-to-show", () => {
 		mainWindow.show();
@@ -194,7 +202,7 @@ app.on("before-quit", async (event) => {
  */
 app.on("certificate-error", (event, webContents, url, error, certificate, callback) => {
 	event.preventDefault();
-	callback(true);
+	callback(false);
 });
 
 if (process.env.clientonly) {

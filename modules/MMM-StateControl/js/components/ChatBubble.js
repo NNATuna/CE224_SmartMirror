@@ -16,6 +16,17 @@ class ChatBubble {
         this.cursorFadeTimer = null;
     }
 
+    restoreSnapshot(presentation) {
+        if (!presentation) return;
+        if (presentation.kind === "story") {
+            this.startStream();
+            this.appendStreamChunk(presentation.text || "");
+            if (presentation.status !== "streaming") this.finishStream();
+        } else if (presentation.kind === "reply") {
+            this.show(presentation.text || "");
+        }
+    }
+
     createDom() {
         const bubble = document.createElement("div");
         bubble.id = "nlu-chat-bubble";

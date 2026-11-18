@@ -14,6 +14,7 @@ Quản lý thiết bị Camera / Webcam thực tế của hệ thống:
 """
 
 import base64
+from uuid import uuid4
 from datetime import datetime
 import os
 import sys
@@ -97,7 +98,8 @@ class CameraService:
     def capture_photo(
         self,
         prefix: str = "photo",
-        warmup_frames: int = 5
+        warmup_frames: int = 5,
+        save: bool = True
     ) -> Dict[str, Any]:
         """
         Mở camera, chụp 1 bức ảnh chất lượng cao và đóng camera ngay sau đó.
@@ -130,6 +132,7 @@ class CameraService:
                 cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
 
             if not cap.isOpened():
+                cap.release()
                 # Fallback sang mở mặc định
                 cap = cv2.VideoCapture(self.camera_index)
                 cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
@@ -137,6 +140,7 @@ class CameraService:
                 cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
 
             if not cap.isOpened():
+                cap.release()
                 return {
                     "success": False,
                     "error": f"Không thể mở webcam index {self.camera_index}",
@@ -160,11 +164,15 @@ class CameraService:
 
                 # Lưu file ảnh JPG
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                filename = f"{prefix}_{timestamp}.jpg"
+                filename = f"{prefix}_{timestamp}_{uuid4().hex}.jpg"
                 filepath = os.path.join(SCREENSHOT_DIR, filename)
 
-                cv2.imwrite(filepath, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
-                print(f"[📷 Camera] Đã chụp và lưu ảnh vào: screen_shot/{filename}")
+                if save and not cv2.imwrite(filepath, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                    raise OSError('Image write failed')
+                if save:
+                    print(f"[📷 Camera] Đã lưu ảnh: screen_shot/{filename}")
+                else:
+                    print('[📷 Camera] Đã chụp khung hình, chưa lưu ảnh.')
 
                 # Chuyển đổi khung hình sang Base64 Data URL
                 success, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
@@ -172,12 +180,12 @@ class CameraService:
                     b64_str = base64.b64encode(buffer).decode("utf-8")
                     data_url = f"data:image/jpeg;base64,{b64_str}"
                 else:
-                    data_url = None
+                    raise RuntimeError('JPEG encoding failed')
 
                 return {
                     "success": True,
                     "filename": filename,
-                    "filepath": filepath,
+                    "filepath": filepath if save else None,
                     "data_url": data_url
                 }
 

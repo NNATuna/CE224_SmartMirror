@@ -78,7 +78,7 @@ class PhotoPreview {
      * @param {string|null} filename Tên file đã lưu
      * @param {string|null} photoUrl URL tải ảnh qua mạng WiFi nội bộ (để tạo QR Code)
      */
-    showCaptured(imageUrl, filename = null, photoUrl = null) {
+    showCaptured(imageUrl, filename = null, photoUrl = null, qrUrl = null) {
         if (!this.popupEl) return;
 
         if (this.countdownBox) {
@@ -109,11 +109,11 @@ class PhotoPreview {
                 this.currentPhotoUrl = photoUrl;
                 this.qrWrapper.style.display = "flex";
                 if (this.qrImg) {
-                    const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=6&data=${encodeURIComponent(photoUrl)}`;
-                    this.qrImg.src = qrApiUrl;
+                    this.qrImg.src = qrUrl || "";
+                    this.qrImg.style.display = qrUrl ? "block" : "none";
                 }
                 if (this.qrUrlText) {
-                    const displayUrl = photoUrl.replace(/^https?:\/\//i, '');
+                    const displayUrl = new URL(photoUrl).host + ' · Liên kết có thời hạn';
                     this.qrUrlText.textContent = displayUrl;
                 }
             } else {

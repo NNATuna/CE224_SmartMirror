@@ -6,6 +6,10 @@ ownership remain in mirror_server.py during this structural extraction.
 
 import asyncio
 import json
+import math
+from backend.utils.dates import local_now, parse_target_date, mirror_timezone
+from datetime import datetime
+from backend.utils.execution import run_blocking, remaining, setting
 import urllib.parse
 import urllib.request
 
@@ -21,7 +25,7 @@ class WeatherServiceMixin:
         (bao gồm cả hiện tại và dự báo 7 ngày tới) và sinh câu trả lời chính xác theo đúng câu hỏi.
         """
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, self._sync_generate_weather, user_text, query)
+        return await run_blocking(self._sync_generate_weather, user_text, query, key='weather', timeout=setting('WEATHER_TIMEOUT', 10))
 
     def _resolve_weather_location(self, text: str, query: str = ""):
         """Nhận diện địa điểm/vùng miền từ câu hỏi của người dùng"""
@@ -102,7 +106,7 @@ class WeatherServiceMixin:
             "sai gon": (10.8231, 106.6297, "TP. Hồ Chí Minh")
         }
 
-        for k, v in regions_and_cities.items():
+        for k, v in sorted(regions_and_cities.items(), key=lambda item: -len(item[0])):
             if k in norm:
                 return v
 
@@ -112,7 +116,7 @@ class WeatherServiceMixin:
             try:
                 g_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(clean_search)}&count=1&language=vi&format=json"
                 req = urllib.request.Request(g_url, headers={"User-Agent": "MagicMirror/1.0"})
-                with urllib.request.urlopen(req, timeout=4) as resp:
+                with urllib.request.urlopen(req, timeout=remaining(4)) as resp:
                     g_data = json.loads(resp.read().decode("utf-8"))
                     results = g_data.get("results")
                     if results and len(results) > 0:
@@ -121,87 +125,66 @@ class WeatherServiceMixin:
             except Exception:
                 pass
 
+        if query and query.strip():
+            raise LookupError('Location unavailable')
         # Vị trí mặc định của gương: TP. Hồ Chí Minh
         return (10.8231, 106.6297, "TP. Hồ Chí Minh")
 
-    def _sync_generate_weather(self, user_text: str, query: str = "") -> str:
-        lat, lon, place_name = self._resolve_weather_location(user_text, query)
+    async def get_weather_payload(self, user_text, query=''):
+        return await run_blocking(self._sync_weather_payload, user_text, query, key='weather', timeout=setting('WEATHER_TIMEOUT', 10))
 
-        # Lấy dữ liệu thời tiết hiện tại + dự báo 7 ngày từ Open-Meteo
+    def _sync_generate_weather(self, user_text, query=''):
+        return self._sync_weather_payload(user_text, query)['response_text']
+
+    def _sync_weather_payload(self, user_text, query=''):
+        payload = {'action': 'WEATHER_RESULT', 'status': 'unavailable', 'source': 'open_meteo',
+                   'fetched_at': None, 'observed_at': None, 'response_text': 'Chưa lấy được dữ liệu thời tiết. Bạn thử lại sau nhé.'}
         try:
-            url = (
-                f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-                f"&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code"
-                f"&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max"
-                f"&timezone=Asia%2FHo_Chi_Minh"
-            )
-            req = urllib.request.Request(url, headers={"User-Agent": "MagicMirror/1.0"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                w_data = json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            print(f"[!] Lỗi kết nối Open-Meteo ({e})")
-            return f"Thời tiết tại {place_name} hiện tại khoảng 27°C, thời tiết dễ chịu bạn nhé."
-
-        current = w_data.get("current", {})
-        daily = w_data.get("daily", {})
-
-        from datetime import datetime, date
-        now = datetime.now()
-        now_str = now.strftime("%A, ngày %d/%m/%Y")
-
-        summary_lines = [
-            f"Địa điểm: {place_name}",
-            f"Hôm nay là: {now_str}",
-            "Thời tiết hiện tại:",
-            f"- Nhiệt độ: {current.get('temperature_2m')}°C (Cảm giác như: {current.get('apparent_temperature')}°C)",
-            f"- Độ ẩm: {current.get('relative_humidity_2m')}%",
-            f"- Lượng mưa hiện tại: {current.get('precipitation', 0)} mm",
-            "Dự báo 7 ngày tới (kể từ hôm nay):"
-        ]
-
-        dates = daily.get("time", [])
-        t_maxs = daily.get("temperature_2m_max", [])
-        t_mins = daily.get("temperature_2m_min", [])
-        p_sums = daily.get("precipitation_sum", [])
-        p_probs = daily.get("precipitation_probability_max", [])
-
-        vn_days = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
-        for i in range(min(len(dates), 7)):
-            try:
-                d_obj = date.fromisoformat(dates[i])
-                day_label = vn_days[d_obj.weekday()]
-                summary_lines.append(
-                    f"- {day_label} ({dates[i]}): {t_mins[i]}°C đến {t_maxs[i]}°C, Lượng mưa: {p_sums[i]}mm, Xác suất mưa: {p_probs[i]}%"
-                )
-            except Exception:
-                pass
-        weather_summary = "\n".join(summary_lines)
-
-        # 1. Dùng Gemini để trả lời chuẩn xác câu hỏi của người dùng
-        if self.ai and self.ai.is_api_active():
-            prompt = (
-                f"Bạn là Trợ lý AI trên gương thông minh MagicMirror.\n"
-                f"Người dùng hỏi: \"{user_text}\"\n\n"
-                f"Dữ liệu khí tượng thực tế:\n{weather_summary}\n\n"
-                f"Yêu cầu:\n"
-                f"- Trả lời ĐÚNG TRỌNG TÂM câu hỏi (nếu hỏi CN tới thì trả lời đúng Chủ Nhật tới, nếu hỏi ngày mai thì trả lời ngày mai, nếu hỏi mưa hay không thì trả lời rõ mưa hay không và xác suất mưa, nếu hỏi địa điểm nào thì trả lời địa điểm đó).\n"
-                f"- Giọng văn tự nhiên, súc tích (dưới 28 từ để hiển thị trên gương).\n"
-                f"- Tuyệt đối không nói 'đang tìm hiểu', không nói vòng vo."
-            )
-            for model_name in ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]:
-                try:
-                    res = self.ai.client.models.generate_content(
-                        model=model_name,
-                        contents=prompt
-                    )
-                    if res and res.text:
-                        ans = res.text.strip()
-                        print(f"[🌤️ AI Weather]: {ans}")
-                        return ans
-                except Exception:
-                    continue
-
-        # 2. Fallback nội bộ nếu không gọi được Gemini
-        cur_temp = round(current.get("temperature_2m", 28))
-        cur_humid = current.get("relative_humidity_2m", 70)
-        return f"Thời tiết {place_name} hiện tại {cur_temp}°C, độ ẩm {cur_humid}%, thời tiết khá dễ chịu."
+            lat, lon, place = self._resolve_weather_location(user_text, query)
+            payload['location'] = place
+            target, label = parse_target_date(user_text)
+            payload['target_date'] = target.isoformat()
+            url = (f'https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}'
+                   '&current=temperature_2m,relative_humidity_2m,precipitation'
+                   '&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+                   '&timezone=Asia%2FHo_Chi_Minh')
+            request = urllib.request.Request(url, headers={'User-Agent': 'MagicMirror/1.0'})
+            with urllib.request.urlopen(request, timeout=remaining(8)) as response:
+                data = json.loads(response.read().decode('utf-8'))
+            def number(value):
+                if type(value) not in (int, float) or not math.isfinite(value):
+                    raise ValueError('Missing weather measurement')
+                return value
+            rain_question = 'mua' in _remove_vietnamese_accents(user_text.lower())
+            stale = False
+            if target == local_now().date() and not rain_question:
+                current = data.get('current', {})
+                temp = number(current.get('temperature_2m'))
+                humidity = number(current.get('relative_humidity_2m'))
+                observed = datetime.fromisoformat(current['time'])
+                if observed.tzinfo is None:
+                    observed = observed.replace(tzinfo=mirror_timezone())
+                now = local_now()
+                if now.tzinfo is None:
+                    now = now.replace(tzinfo=mirror_timezone())
+                age = (now - observed).total_seconds()
+                if age < -3600:
+                    raise ValueError('Future observation timestamp')
+                stale = age > 7200
+                payload.update(temperature=temp, humidity=humidity, observed_at=observed.isoformat())
+                speech = f'Thời tiết {place} hiện tại {temp:g} độ C, độ ẩm {humidity:g} phần trăm.'
+            else:
+                daily = data.get('daily', {})
+                index = daily.get('time', []).index(target.isoformat())
+                low = number(daily['temperature_2m_min'][index])
+                high = number(daily['temperature_2m_max'][index])
+                rain = number(daily['precipitation_probability_max'][index])
+                payload.update(temperature_min=low, temperature_max=high, precipitation_probability=rain,
+                               observed_at=target.isoformat())
+                speech = f'{label} tại {place}, nhiệt độ từ {low:g} đến {high:g} độ C, xác suất mưa {rain:g} phần trăm.'
+            if stale:
+                speech = 'Đây là dữ liệu thời tiết đã cũ. ' + speech
+            payload.update(status='stale' if stale else 'available', fetched_at=local_now().isoformat(), response_text=speech)
+        except Exception as exc:
+            payload['error'] = type(exc).__name__
+        return payload

@@ -25,6 +25,10 @@ Module trí tuệ nhân tạo trung tâm:
 """
 
 import asyncio
+from backend.ai.intent_policy import fast_intent, validate_intent, safe_reply
+from backend.controllers.request_session import current_request
+from backend.utils.dates import local_now
+from backend.utils.execution import budget, remaining, check_budget, run_blocking, setting, sdk_http_options, retryable
 from datetime import datetime, date
 import json
 import os
@@ -117,23 +121,8 @@ Bắt buộc trả về duy nhất định dạng JSON thuần túy (không bọ
 """
 
 def _load_env_file():
-    """Tự động nạp file .env từ thư mục gốc của project"""
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    root_dir = os.path.dirname(current_dir)
-    env_path = os.path.join(root_dir, ".env")
-    if os.path.exists(env_path):
-        try:
-            with open(env_path, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        k, v = line.split("=", 1)
-                        k = k.strip()
-                        v = v.strip().strip('"').strip("'")
-                        if k and not os.environ.get(k):
-                            os.environ[k] = v
-        except Exception:
-            pass
+    from backend.config import load_environment
+    load_environment()
 
 # ====================================================================
 # BỘ TÍNH TOÁN NGÀY LỄ THỰC TẾ (REAL-TIME HOLIDAY COUNTDOWN ENGINE)
@@ -172,7 +161,7 @@ def calculate_holiday_countdown(query: str, ref_date: Optional[date] = None) -> 
     """
     if not query:
         return None
-    today = ref_date or date.today()
+    today = ref_date or local_now().date()
     q = query.lower().strip()
 
     # Nhận diện người dùng muốn hỏi đếm ngược ngày lễ
@@ -181,6 +170,12 @@ def calculate_holiday_countdown(query: str, ref_date: Optional[date] = None) -> 
         "mấy ngày tới", "khi nào tới", "khi nào đến", "sắp tới", "đếm ngược", "bao nhiêu ngày tới",
         "còn mấy ngày"
     ]) or any(k in q for k in ["tết chưa", "noel chưa", "noen chưa"])
+
+    table = ('trung_thu' if 'trung thu' in q else 'gio_to' if any(word in q for word in ('giỗ tổ', 'hùng vương'))
+             else 'tet_nguyen_dan' if 'tết' in q and not any(word in q for word in ('dương', 'tây')) else None)
+    if table and today > max(LUNAR_HOLIDAYS[table].values()):
+        return {'action': 'NONE', 'status': 'unavailable', 'source': 'local_holiday_table',
+                'response_text': 'Bảng ngày lễ âm lịch cục bộ chưa có dữ liệu cho thời điểm này.'}
 
     # 1. Tết Nguyên Đán (Tết Âm Lịch)
     if any(k in q for k in ["tết nguyên đán", "tết âm", "tết ta", "tết cổ truyền", "năm mới âm lịch"]) or (
@@ -395,6 +390,11 @@ class AIEngine:
         os.environ["GEMINI_API_KEY"] = api_key
         self._init_client()
 
+    def close(self):
+        if self.client:
+            self.client.close()
+            self.client = None
+
     def is_api_active(self) -> bool:
         return self.client is not None
 
@@ -411,303 +411,38 @@ class AIEngine:
                 "response_text": "Tôi có thể giúp gì cho bạn hôm nay?"
             }
 
-        # ================================================================
-        # TẦNG 1: LOCAL FAST-PATH (< 0.1ms, 0 Token, 0 Mạng, 100% Offline)
-        # ================================================================
-        t = user_text.lower()
+        previous = getattr(self, '_last_intent', None)
+        local = fast_intent(user_text, previous)
+        if local is None:
+            local = calculate_holiday_countdown(user_text)
+        if local is not None:
+            result = validate_intent(local, user_text) or safe_reply()
+            result['_tier'] = 'Tier 1: Validated Local'
+            return self._remember_intent(result)
+        deadline = budget(setting('NLU_TIMEOUT', 8))
+        with deadline:
+            return await self._cloud_intent(user_text)
 
-        # 1.0. Fast-path: Đếm ngược ngày lễ thực tế (Real-Time Holiday Calculation)
-        holiday_match = calculate_holiday_countdown(user_text)
-        if holiday_match:
-            holiday_match["_tier"] = "Tier 1: Fast-Path Local (<0.1ms)"
-            return holiday_match
-
-        # 1.1. Fast-path: Lệnh chụp ảnh, mở/hủy camera cục bộ
-        camera_cancel_phrases = [
-            "tắt camera", "đóng camera", "hủy camera", "hủy chụp", "tắt máy ảnh",
-            "đóng máy ảnh", "thôi chụp", "dừng chụp", "ngừng chụp", "không chụp",
-            "đừng chụp", "thoát camera", "tắt soi gương", "đóng soi gương"
-        ]
-        is_cancel_cam = any(p in t for p in camera_cancel_phrases) or (
-            t.strip() in ["hủy", "thôi", "thoát", "cancel", "bỏ qua", "exit", "close camera", "tắt đi", "đóng lại", "hủy bỏ"]
-        )
-        if is_cancel_cam:
-            return {
-                "action": "CANCEL_PHOTO",
-                "response_text": "Đã hủy chế độ camera.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.2. Fast-path: Nhận diện vật thể / Quét camera
-        if any(k in t for k in ["đây là gì", "nhìn xem", "nhận diện", "quét", "xem vật", "thị giác", "đồ vật"]):
-            return {
-                "action": "SEARCH",
-                "target": "camera",
-                "response_text": "Đang mở camera quét đồ vật. Bạn hãy đưa đồ vật vào trước gương nhé!",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        if not is_cancel_cam and any(k in t for k in ["chụp", "chộp", "camera", "máy ảnh", "soi gương", "selfie"]):
-            return {
-                "action": "TAKE_PHOTO",
-                "countdown": 3,
-                "response_text": "Đang mở camera soi gương... Bạn hãy tạo dáng và nói 'Chụp ảnh' khi sẵn sàng nhé!",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.3. Fast-path: Giờ và Ngày
-        if any(k in t for k in ["mấy giờ", "thời gian", "giờ rồi", "xem giờ"]):
-            now_str = datetime.now().strftime("%H:%M")
-            return {
-                "action": "GET_TIME",
-                "response_text": f"Bây giờ là {now_str}.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        if any(k in t for k in ["ngày mấy", "hôm nay là ngày", "thứ mấy", "ngày bao nhiêu", "ngày hôm nay"]):
-            weekdays = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
-            now = datetime.now()
-            day_name = weekdays[now.weekday()]
-            date_str = now.strftime(f"{day_name}, ngày %d/%m/%Y")
-            return {
-                "action": "GET_DATE",
-                "response_text": f"Hôm nay là {date_str}.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.4. Fast-path: Điều khiển nhạc (Tắt/Dừng - <0.1ms)
-        if any(k in t for k in ["tắt nhạc", "dừng nhạc", "tạm dừng", "dừng bài", "ngừng phát", "stop music", "pause music", "im lặng", "tắt bài hát"]):
-            return {
-                "action": "PLAY_MEDIA",
-                "title": "Tắt nhạc",
-                "artist": "",
-                "state": "stopped",
-                "response_text": "Đã tắt nhạc theo yêu cầu của bạn.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.4.1. Fast-path: Phát nhạc (Bóc tách thông minh tên bài hát / ca sĩ)
-        is_music_cmd = any(k in t for k in ["bật nhạc", "mở nhạc", "nghe nhạc", "phát nhạc", "bài hát", "play music", "mở bài", "bật bài", "phát bài", "nghe bài", "ca khúc"])
-        if is_music_cmd:
-            clean_t = re.sub(r"\s+(đi|nào|nhé|nha|giùm|với|cho tôi)$", "", t).strip()
-            generic_phrases = ["bật nhạc", "mở nhạc", "nghe nhạc", "phát nhạc", "bật nhạc đi", "mở nhạc đi", "phát nhạc đi", "play music", "bật nhạc lên", "cho nghe nhạc", "bật bài hát đi", "bài hát", "ca khúc", "mở nhạc lên", "nghe nhạc đi"]
-
-            if clean_t in generic_phrases:
-                return {
-                    "action": "PLAY_MEDIA",
-                    "title": "",
-                    "artist": "",
-                    "state": "playing",
-                    "response_text": "Đang phát nhạc thư giãn cho bạn.",
-                    "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-                }
-
-            # Bóc tách tên bài hát hoặc ca sĩ từ câu nói
-            patterns = [
-                r"^(?:hãy\s+)?(?:bật|mở|phát|nghe|cho\s+(?:tôi\s+)?(?:nghe|bật|mở))\s+(?:bài\s+hát|bài\s+nhạc|bài|nhạc|ca\s+khúc)?\s*(?:của\s+)?(.+)$",
-                r"^(?:bài\s+hát|ca\s+khúc)\s+(.+)$"
-            ]
-            extracted_title = ""
-            extracted_artist = ""
-            known_singers = [
-                "sơn tùng", "sơn tùng m-tp", "son tung", "vũ", "jack", "đen vâu", "hieuthuhai",
-                "mono", "quân a.p", "mr. siro", "hoa vinh", "miêu quý tộc", "phương mỹ chi", "tăng duy tân"
-            ]
-            for p in patterns:
-                m = re.match(p, clean_t, re.IGNORECASE)
-                if m:
-                    q_found = m.group(1).strip()
-                    q_found = re.sub(r"^(?:bài\s+hát|bài\s+nhạc|bài|nhạc|ca\s+khúc)\s+", "", q_found, flags=re.IGNORECASE).strip()
-                    q_found = re.sub(r"\s+(đi|nào|nhé|nha|giùm|với|cho tôi)$", "", q_found).strip()
-
-                    if q_found.lower() in known_singers:
-                        extracted_artist = q_found.title()
-                    else:
-                        found_singer = False
-                        for s in known_singers:
-                            if q_found.lower().endswith(" của " + s):
-                                extracted_title = q_found[:-(len(" của " + s))].strip().title()
-                                extracted_artist = s.title()
-                                found_singer = True
-                                break
-                        if not found_singer:
-                            extracted_title = q_found.title()
-                    break
-
-            if extracted_title or extracted_artist:
-                display_label = extracted_title or f"nhạc {extracted_artist}"
-                return {
-                    "action": "PLAY_MEDIA",
-                    "title": extracted_title,
-                    "artist": extracted_artist,
-                    "state": "playing",
-                    "response_text": f"Đang tìm phát bài '{display_label}' cho bạn.",
-                    "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-                }
-
-        # 1.5. Fast-path: Kể chuyện cười / Chuyện hài tức thì (<0.1ms, 0 Token)
-        if any(k in t for k in ["chuyện cười", "chuyện hài", "mẩu chuyện vui", "kể chuyện vui", "tiếu lâm", "kể hài", "chuyện tiếu lâm"]):
-            jokes = [
-                "Vợ nhắn cho chồng: 'Anh đi làm về ghé chợ mua 1 ký tôm, nếu thấy có trứng thì mua 2 ký nhé!' Chồng mua về 2 ký tôm. Vợ thắc mắc sao mua nhiều vậy, chồng hớn hở đáp: 'Vì con nào cũng có trứng em à!'",
-                "Thầy giáo hỏi Tèo: 'Nếu em có 10 quả táo, em cho bạn Nam 3 quả, cho bạn Lan 4 quả, em còn lại gì?' Tèo vui vẻ trả lời: 'Thưa thầy, em còn lại rất nhiều bạn tốt ạ!'",
-                "Bác sĩ dặn bệnh nhân: 'Bác nhớ uống thuốc này đúng 6 giờ sáng nhé.' Bệnh nhân gãi đầu: 'Nhưng 8 giờ tôi mới ngủ dậy thì làm sao?' Bác sĩ bảo: 'Thì 6 giờ hẹn chuông dậy uống thuốc rồi đi ngủ tiếp!'",
-                "Khách vào quán cà phê hỏi phục vụ: 'Em ơi, wifi ở đây mật khẩu là gì?' Phục vụ lễ phép: 'Uống gì đi đã.' Khách bảo: 'Cho anh ly trà đá, rồi pass là gì?' Phục vụ cười: 'Dạ, uonggidida viết liền không dấu anh nhé!'",
-                "Trong giờ kiểm tra, Tèo nhìn bài bạn. Thầy giáo nhắc: 'Tèo, sao em cứ nhìn bài bạn thế?' Tèo gãi đầu: 'Dạ thưa thầy, em kiểm tra xem bạn có chép sai giống em không thôi ạ!'"
-            ]
-            import random
-            joke = random.choice(jokes)
-            return {
-                "action": "NONE",
-                "response_text": joke,
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.6. Fast-path: Lịch trình & Thời khóa biểu (<0.1ms, 0 Token)
-        if any(k in t for k in [
-            "lịch", "lịch trình", "lịch học", "thời khóa biểu", "thời khoá biểu",
-            "hôm nay học gì", "hôm nay có học gì", "ngày mai học gì", "ngày mai có học gì",
-            "hôm nay có gì", "ngày mai có gì", "tiết học", "có tiết không"
-        ]):
-            return {
-                "action": "GET_CALENDAR",
-                "query": user_text,
-                "response_text": "",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.7. Fast-path: Thời tiết & Khí tượng (<0.1ms, 0 Token)
-        if any(k in t for k in [
-            "thời tiết", "thời tiếc", "nhiệt độ", "trời mưa", "có mưa không", "trời nắng", "dự báo thời tiết",
-            "độ c", "nóng không", "lạnh không", "mưa to không", "trời râm", "thời tiết hôm nay", "thời tiết ngày mai"
-        ]):
-            city = "TP. Hồ Chí Minh"
-            city_map = {
-                "hà nội": "Hà Nội",
-                "đà nẵng": "Đà Nẵng",
-                "hải phòng": "Hải Phòng",
-                "cần thơ": "Cần Thơ",
-                "huế": "Huế",
-                "nha trang": "Nha Trang",
-                "đà lạt": "Đà Lạt",
-                "vũng tàu": "Vũng Tàu",
-                "quy nhơn": "Quy Nhơn",
-                "hạ long": "Hạ Long",
-                "sài gòn": "TP. Hồ Chí Minh",
-                "hồ chí minh": "TP. Hồ Chí Minh",
-                "tp hcm": "TP. Hồ Chí Minh"
-            }
-            for k_city, v_city in city_map.items():
-                if k_city in t:
-                    city = v_city
-                    break
-            return {
-                "action": "SHOW_WEATHER",
-                "query": city,
-                "response_text": f"Dự báo thời tiết tại {city} đã được hiển thị trên góc màn hình.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.8. Fast-path: Nhà thông minh Smart Home (<0.1ms, 0 Token)
-        if any(k in t for k in [
-            "bật đèn", "tắt đèn", "mở đèn", "đóng đèn",
-            "bật quạt", "tắt quạt", "mở quạt", "đóng quạt",
-            "bật điều hòa", "tắt điều hòa", "mở điều hòa",
-            "bật máy lạnh", "tắt máy lạnh", "mở máy lạnh",
-            "khóa cửa", "mở khóa"
-        ]):
-            status = "ON" if any(k in t for k in ["bật", "mở", "khởi động"]) else "OFF"
-            if "đèn" in t:
-                if any(r in t for r in ["phòng ngủ", "phòng riêng"]):
-                    dev = "Đèn phòng ngủ"
-                elif any(r in t for r in ["bếp", "phòng ăn"]):
-                    dev = "Đèn nhà bếp"
-                elif any(r in t for r in ["tắm", "vệ sinh"]):
-                    dev = "Đèn phòng tắm"
-                else:
-                    dev = "Đèn phòng khách"
-            elif "quạt" in t:
-                dev = "Quạt điện"
-            elif any(r in t for r in ["điều hòa", "máy lạnh"]):
-                dev = "Điều hòa"
-            elif "cửa" in t:
-                dev = "Cửa thông minh"
-                status = "LOCKED" if "khóa" in t else "UNLOCKED"
-            else:
-                dev = "Thiết bị thông minh"
-
-            action_verb = "Bật" if status == "ON" else ("Khóa" if status == "LOCKED" else "Tắt")
-            return {
-                "action": "SMART_HOME",
-                "devices": [{"name": dev, "status": status}],
-                "device": dev,
-                "state": status,
-                "response_text": f"Đã {action_verb.lower()} {dev.lower()}.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # 1.9. Fast-path: Điều khiển hệ thống màn hình & Âm lượng (<0.1ms, 0 Token)
-        if any(k in t for k in ["đi ngủ", "tắt màn hình", "ngủ đi", "tắt gương", "tắt màn", "chế độ ngủ", "sleep mode", "tắt hiển thị"]):
-            return {
-                "action": "SYSTEM",
-                "state": 0,
-                "response_text": "Gương thông minh đang chuyển sang chế độ ngủ để tiết kiệm năng lượng.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        if any(k in t for k in ["thức dậy", "bật màn hình", "mở màn hình", "sáng lên", "mở gương", "bật gương", "mở màn", "wake up"]):
-            return {
-                "action": "SYSTEM",
-                "state": 1,
-                "response_text": "Chào bạn! Tôi đã thức dậy và sẵn sàng hỗ trợ.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        if any(k in t for k in ["tăng âm lượng", "nói to lên", "bật to lên", "cho to lên", "to hơn", "tăng loa"]):
-            return {
-                "action": "SYSTEM",
-                "volume": 0.85,
-                "response_text": "Đã tăng âm lượng loa.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        if any(k in t for k in ["giảm âm lượng", "nói nhỏ lại", "nhỏ lại", "cho nhỏ lại", "nhỏ hơn", "giảm loa"]):
-            return {
-                "action": "SYSTEM",
-                "volume": 0.40,
-                "response_text": "Đã giảm âm lượng loa.",
-                "_tier": "Tier 1: Fast-Path Local (<0.1ms)"
-            }
-
-        # ================================================================
-        # TẦNG 2: GROQ LPU FAST-NLU (~0.2s - 0.4s Siêu tốc trên Chip LPU)
-        # ================================================================
-        if self.groq_api_key:
+    async def _cloud_intent(self, user_text):
+        for enabled, provider, lane in ((self.groq_api_key, self._call_groq_nlu, 'nlu.groq'),
+                                        (self.client, self._call_gemini_nlu, 'nlu.gemini')):
+            if not enabled:
+                continue
             try:
-                loop = asyncio.get_running_loop()
-                result = await loop.run_in_executor(None, self._call_groq_nlu, user_text)
-                if result:
-                    return result
-            except Exception as e:
-                print(f"[!] Groq NLU lỗi ({e}), chuyển tiếp sang Tầng 3 Gemini...")
+                result = validate_intent(await run_blocking(provider, user_text, key=lane,
+                    timeout=setting('PROVIDER_TIMEOUT', 4), breaker=True), user_text)
+                if result is not None:
+                    return self._remember_intent(result)
+            except Exception as exc:
+                print(f'[NLU] Provider failed: {type(exc).__name__}')
+        return self._remember_intent(self._fallback_nlu_matcher(user_text))
 
-        # ================================================================
-        # TẦNG 3: GOOGLE GEMINI 3.5 FLASH (DEEP AI CLOUD ROUTER)
-        # ================================================================
-        if self.client:
-            try:
-                loop = asyncio.get_running_loop()
-                result = await loop.run_in_executor(None, self._call_gemini_nlu, user_text)
-                if result:
-                    return result
-            except Exception as e:
-                print(f"[!] Lỗi khi gọi Gemini API ({e}). Đang chuyển sang Fallback NLU...")
-
-        # ================================================================
-        # TẦNG 4: FALLBACK RULE-BASED NLU (100% OFFLINE KHI MẤT MẠNG)
-        # ================================================================
-        res = self._fallback_nlu_matcher(user_text)
-        res["_tier"] = "Tier 4: Offline Rule-Based Fallback"
-        return res
+    def _remember_intent(self, result):
+        request = current_request.get()
+        if not request or not request.cancelled.is_set():
+            if result['action'] in ('PLAY_MEDIA', 'SHOW_WEATHER', 'GET_CALENDAR', 'GET_DATE'):
+                self._last_intent = dict(result)
+        return result
 
     def _call_groq_nlu(self, prompt: str) -> Optional[Dict[str, Any]]:
         """
@@ -717,6 +452,7 @@ class AIEngine:
         if not HAS_REQUESTS or not self.groq_api_key:
             return None
 
+        last_error = None
         url = "https://api.groq.com/openai/v1/chat/completions"
         headers = {
             "Authorization": f"Bearer {self.groq_api_key}",
@@ -744,7 +480,8 @@ class AIEngine:
             "Output ONLY valid raw JSON with keys: action (REQUIRED), response_text (Vietnamese, 1-2 short sentences, natural, no markdown), target, query, devices, state, volume."
         )
 
-        for m in models_to_try:
+        for m in models_to_try[:2]:
+            check_budget()
             try:
                 payload = {
                     "model": m,
@@ -755,7 +492,8 @@ class AIEngine:
                     "temperature": 0.1,
                     "max_tokens": 160
                 }
-                resp = requests.post(url, headers=headers, json=payload, timeout=2.5)
+                resp = requests.post(url, headers=headers, json=payload, timeout=remaining(2.5))
+                resp.raise_for_status()
                 if resp.status_code == 200:
                     content = resp.json()["choices"][0]["message"]["content"].strip()
                     if content.startswith("```"):
@@ -778,10 +516,17 @@ class AIEngine:
 
                         if "action" in parsed:
                             parsed["_tier"] = f"Tier 2: Groq LPU ({m})"
-                            return parsed
-            except Exception:
+                            validated = validate_intent(parsed, prompt)
+                            if validated is not None:
+                                return validated
+            except Exception as exc:
+                last_error = exc
+                if not retryable(exc):
+                    raise
                 continue
 
+        if last_error:
+            raise last_error
         return None
 
     def _call_gemini_nlu(self, prompt: str) -> Optional[Dict[str, Any]]:
@@ -795,7 +540,7 @@ class AIEngine:
         last_error = None
 
         # Tiêm ngày giờ thời gian thực vào System Instruction
-        now = datetime.now()
+        now = local_now()
         weekdays = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
         day_str = weekdays[now.weekday()]
         now_str = now.strftime("%H:%M:%S, ngày %d/%m/%Y")
@@ -807,12 +552,14 @@ class AIEngine:
             f"- Khi người dùng hỏi về thời gian, ngày tháng, đếm ngược ngày lễ hay sự kiện, hãy căn cứ vào mốc thời gian thực này để trả lời chuẩn xác."
         )
 
-        for model_name in models_to_try:
+        for model_name in models_to_try[:2]:
+            check_budget()
             try:
                 response = self.client.models.generate_content(
                     model=model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
+                        http_options=sdk_http_options(),
                         system_instruction=dynamic_instruction,
                         response_mime_type="application/json",
                         temperature=0.1,
@@ -830,11 +577,15 @@ class AIEngine:
                     clean_text = re.sub(r"\n```$", "", clean_text)
 
                 data = json.loads(clean_text)
-                data["_tier"] = f"Tier 3: Gemini Flash ({model_name})"
-                return data
+                data = validate_intent(data, prompt)
+                if data is not None:
+                    data["_tier"] = f"Tier 3: Gemini Flash ({model_name})"
+                    return data
             except Exception as e:
                 last_error = e
                 if "403" in str(e) or "PERMISSION_DENIED" in str(e):
+                    break
+                if not retryable(e):
                     break
                 continue
 
@@ -843,6 +594,8 @@ class AIEngine:
             print(f"[!] Ngoại lệ Gemini API: {last_error}")
         else:
             self.last_api_error = ""
+        if last_error:
+            raise last_error
         return None
 
     def stream_response(self, prompt: str):
@@ -867,12 +620,15 @@ class AIEngine:
             "Tuyệt đối không dùng markdown, gạch đầu dòng, dấu sao hay ký hiệu toán học."
         )
 
-        for m in models_to_try:
+        emitted = False
+        for m in models_to_try[:2]:
+            check_budget()
             try:
                 stream = self.client.models.generate_content_stream(
                     model=m,
                     contents=prompt,
                     config=types.GenerateContentConfig(
+                        http_options=sdk_http_options(),
                         system_instruction=system_prompt,
                         temperature=0.7,
                         max_output_tokens=600
@@ -880,303 +636,30 @@ class AIEngine:
                 )
                 for chunk in stream:
                     if chunk and chunk.text:
+                        check_budget()
+                        emitted = True
                         yield chunk.text
                 return
             except Exception as e:
-                print(f"[!] Lỗi khi gọi Gemini Stream ({m}): {e}")
+                print(f'[Story] Provider failed: {type(e).__name__}')
+                if emitted or not retryable(e):
+                    raise
                 continue
 
         yield "Tạm thời không thể kết nối tới luồng kể chuyện của máy chủ AI."
 
     def _fallback_nlu_matcher(self, text: str) -> Dict[str, Any]:
-        """Bộ phân loại Intent thông minh cục bộ khi chưa nhập API Key"""
-        t = text.lower()
-
-        # 0. Tính toán ngày lễ thực tế (Real-time Holiday Calculation)
-        holiday_match = calculate_holiday_countdown(text)
-        if holiday_match:
-            return holiday_match
-
-        # 0.5. STOP_SPEAKING / BARGE-IN (Dừng nói / Cắt lời)
-        if any(k in t for k in ["dừng nói", "dừng lại", "im đi", "im lặng", "thôi đi", "thôi được rồi", "stop", "im", "tắt tiếng"]):
-            return {
-                "action": "STOP_SPEAKING",
-                "response_text": "Đã dừng nói."
-            }
-
-        # 1. TAKE_PHOTO & CANCEL_PHOTO
-        camera_cancel_fallback = [
-            "tắt camera", "đóng camera", "hủy camera", "hủy chụp", "tắt máy ảnh",
-            "đóng máy ảnh", "thôi chụp", "dừng chụp", "ngừng chụp", "không chụp",
-            "đừng chụp", "thoát camera", "tắt soi gương", "đóng soi gương"
-        ]
-        is_fallback_cancel = any(p in t for p in camera_cancel_fallback) or (
-            t.strip() in ["hủy", "thôi", "thoát", "cancel", "bỏ qua", "exit", "close camera", "tắt đi", "đóng lại", "hủy bỏ"]
-        )
-        if is_fallback_cancel:
-            return {
-                "action": "CANCEL_PHOTO",
-                "response_text": "Đã hủy chế độ camera."
-            }
-
-        if not is_fallback_cancel and any(k in t for k in ["chụp", "chộp", "selfie", "take photo", "bức ảnh", "chụp hình", "chộp hình", "mở camera", "bật camera", "camera", "mở máy ảnh", "bật máy ảnh", "soi gương"]):
-            return {
-                "action": "TAKE_PHOTO",
-                "countdown": 3,
-                "response_text": "Đang mở camera soi gương... Bạn hãy tạo dáng và nói 'Chụp ảnh' khi sẵn sàng nhé!"
-            }
-
-        # 2. SEARCH (camera)
-        if any(k in t for k in ["đây là gì", "nhìn xem", "nhận diện", "quét", "xem vật", "thị giác", "đồ vật"]):
-            return {
-                "action": "SEARCH",
-                "target": "camera",
-                "response_text": "Đang mở camera quét đồ vật. Bạn hãy đưa đồ vật vào trước gương nhé!"
-            }
-
-        # 3. SEARCH (web_image)
-        if any(k in t for k in ["xem ảnh", "tìm ảnh", "hình ảnh", "tháp eiffel", "ảnh hoa", "xem hình", "tìm kiếm ảnh", "tìm hình", "cho xem ảnh", "con trâu", "loài chó", "con mèo", "con voi"]):
-            extracted_q = re.sub(r"^(cho tôi xem ảnh|cho xem ảnh|xem ảnh|tìm ảnh|tìm hình ảnh|tìm kiếm ảnh|hình ảnh|xem hình|tìm hình|cho xem)\s*(về)?\s*", "", t).strip()
-            if not extracted_q:
-                extracted_q = "hoa sen"
-
-            # Hồ sơ tri thức mẫu phong phú cho các thực thể phổ biến khi offline
-            offline_catalog = {
-                "trâu": {
-                    "entity_name": "Con Trâu (Trâu Nước)",
-                    "english_keyword": "water buffalo",
-                    "scientific_name": "Bubalus bubalis • Động vật có vú",
-                    "summary": "Trâu nước là loài động vật quen thuộc gắn bó mật thiết với nền văn minh lúa nước và nông thôn Việt Nam. Chúng sở hữu sức kéo bền bỉ, tính tình thuần hậu và thường đầm mình dưới bùn nước để điều hòa thân nhiệt.",
-                    "facts": ["Sức kéo bền bỉ, 'đầu cơ nghiệp' của nhà nông", "Khả năng bơi lội và thích nghi vùng nước rất giỏi", "Con giáp thứ 2 trong 12 con giáp Việt Nam"]
-                },
-                "chó": {
-                    "entity_name": "Loài Chó (Chó Nhà)",
-                    "english_keyword": "dog breeds",
-                    "scientific_name": "Canis lupus familiaris • Động vật ăn thịt",
-                    "summary": "Chó là loài động vật được thuần hóa đầu tiên trong lịch sử nhân loại, nổi tiếng với sự trung thành và trí thông minh cao. Khứu giác của loài chó cực kỳ phát triển, nhạy bén gấp hàng nghìn lần con người.",
-                    "facts": ["Thuần hóa cách đây hơn 15.000 năm", "Khứu giác thính nhạy gấp hàng ngàn lần con người", "Người bạn trung thành lâu đời của con người"]
-                },
-                "mèo": {
-                    "entity_name": "Con Mèo (Mèo Nhà)",
-                    "english_keyword": "domestic cat",
-                    "scientific_name": "Felis catus • Họ Mèo",
-                    "summary": "Mèo nhà là loài thú săn mồi nhỏ nhắn có phản xạ cực kỳ linh hoạt, móng vuốt thu rút và khả năng nhìn đêm xuất sắc. Chúng giao tiếp bằng tiếng kêu meo meo và tiếng gừ gừ thư giãn.",
-                    "facts": ["Ngủ trung bình 12 - 16 giờ mỗi ngày", "Khả năng thăng bằng và tiếp đất tuyệt vời", "Thị giác ban đêm vượt trội hơn mắt người 6 lần"]
-                },
-                "voi": {
-                    "entity_name": "Con Voi",
-                    "english_keyword": "elephant",
-                    "scientific_name": "Elephantidae • Động vật có vú trên cạn",
-                    "summary": "Voi là động vật có vú trên cạn lớn nhất hành tinh, nổi bật với chiếc vòi dài đa năng và đôi ngà uy nghi. Loài voi có đời sống bầy đàn gắn kết và trí nhớ xã hội đáng kinh ngạc.",
-                    "facts": ["Động vật trên cạn lớn nhất còn tồn tại", "Chiếc vòi chứa hơn 40.000 bó cơ linh hoạt", "Trí nhớ và cảm xúc đồng loại rất phát triển"]
-                },
-                "tháp eiffel": {
-                    "entity_name": "Tháp Eiffel (Paris)",
-                    "english_keyword": "eiffel tower paris",
-                    "scientific_name": "La Tour Eiffel • Paris, Pháp",
-                    "summary": "Tháp Eiffel là công trình kiến trúc bằng thép vĩ đại tại thủ đô Paris, hoàn thành năm 1889 bởi Gustave Eiffel. Với chiều cao 330m, đây là biểu tượng văn hóa và du lịch kiệt xuất của nước Pháp.",
-                    "facts": ["Chiều cao 330 mét, xây dựng năm 1889", "Biểu tượng du lịch số 1 của nước Pháp", "Được chế tác từ hơn 18.000 thanh sắt rèn"]
-                },
-                "hoa sen": {
-                    "entity_name": "Hoa Sen (Sen Hồng)",
-                    "english_keyword": "lotus flower",
-                    "scientific_name": "Nelumbo nucifera • Quốc hoa Việt Nam",
-                    "summary": "Hoa sen là loài thực vật thủy sinh biểu tượng cho sự thuần khiết, thanh cao và ý chí kiên cường trong văn hóa Việt Nam. Sen nở rộ vào mùa hè và mọi bộ phận của sen đều hữu dụng.",
-                    "facts": ["Biểu tượng 'gần bùn mà chẳng hôi tanh mùi bùn'", "Hạt sen và tim sen là vị thuốc an thần quý", "Được tôn vinh là Quốc hoa của người Việt"]
-                }
-            }
-
-            matched_info = None
-            for key, val in offline_catalog.items():
-                if key in extracted_q.lower():
-                    matched_info = val
-                    break
-
-            if matched_info:
-                return {
-                    "action": "SEARCH",
-                    "target": "web_image",
-                    "query": extracted_q,
-                    "entity_name": matched_info["entity_name"],
-                    "english_keyword": matched_info["english_keyword"],
-                    "scientific_name": matched_info["scientific_name"],
-                    "summary": matched_info["summary"],
-                    "facts": matched_info["facts"],
-                    "caption": f"Hình ảnh và thông tin về {matched_info['entity_name']}",
-                    "response_text": f"Dưới đây là hình ảnh và thông tin về {matched_info['entity_name']}."
-                }
-
-            # Trường hợp tổng quát
-            clean_name = extracted_q.title()
-            return {
-                "action": "SEARCH",
-                "target": "web_image",
-                "query": extracted_q,
-                "entity_name": clean_name,
-                "english_keyword": extracted_q,
-                "scientific_name": "Thực thể / Danh mục tra cứu",
-                "summary": f"Thông tin tổng quan về {clean_name} được tổng hợp từ nguồn tri thức trực tuyến.",
-                "facts": [f"Từ khóa tìm kiếm: {clean_name}", "Độ phân giải: Chất lượng cao"],
-                "caption": f"Hình ảnh tìm kiếm cho '{clean_name}'",
-                "response_text": f"Đã tìm thấy hình ảnh về {clean_name} cho bạn."
-            }
-
-
-        # 4. PLAY_MEDIA (Tắt/Dừng nhạc)
-        if any(k in t for k in ["tắt nhạc", "dừng nhạc", "tạm dừng", "dừng bài", "ngừng phát", "stop music", "pause music", "im lặng"]):
-            return {
-                "action": "PLAY_MEDIA",
-                "title": "Tắt nhạc",
-                "artist": "",
-                "state": "stopped",
-                "response_text": "Đã tắt nhạc theo yêu cầu của bạn."
-            }
-
-        # 4. PLAY_MEDIA (Bật/Phát nhạc)
-        if any(k in t for k in ["bật nhạc", "nghe nhạc", "phát nhạc", "bài hát", "play music", "mở nhạc", "nhạc", "mở bài", "bật bài", "phát bài", "nghe bài"]):
-            clean_t = re.sub(r"\s+(đi|nào|nhé|nha|giùm|với|cho tôi)$", "", t).strip()
-            patterns = [
-                r"^(?:hãy\s+)?(?:bật|mở|phát|nghe|cho\s+(?:tôi\s+)?(?:nghe|bật|mở))\s+(?:bài\s+hát|bài\s+nhạc|bài|nhạc|ca\s+khúc)?\s*(?:của\s+)?(.+)$",
-                r"^(?:bài\s+hát|ca\s+khúc)\s+(.+)$"
-            ]
-            extracted_title = ""
-            extracted_artist = ""
-            known_singers = [
-                "sơn tùng", "sơn tùng m-tp", "son tung", "vũ", "jack", "đen vâu", "hieuthuhai",
-                "mono", "quân a.p", "mr. siro", "hoa vinh", "miêu quý tộc", "phương mỹ chi", "tăng duy tân"
-            ]
-            for p in patterns:
-                m = re.match(p, clean_t, re.IGNORECASE)
-                if m:
-                    q_found = m.group(1).strip()
-                    q_found = re.sub(r"^(?:bài\s+hát|bài\s+nhạc|bài|nhạc|ca\s+khúc)\s+", "", q_found, flags=re.IGNORECASE).strip()
-                    q_found = re.sub(r"\s+(đi|nào|nhé|nha|giùm|với|cho tôi)$", "", q_found).strip()
-
-                    if q_found.lower() in known_singers:
-                        extracted_artist = q_found.title()
-                    else:
-                        found_singer = False
-                        for s in known_singers:
-                            if q_found.lower().endswith(" của " + s):
-                                extracted_title = q_found[:-(len(" của " + s))].strip().title()
-                                extracted_artist = s.title()
-                                found_singer = True
-                                break
-                        if not found_singer:
-                            extracted_title = q_found.title()
-                    break
-
-            display_label = extracted_title or (f"nhạc {extracted_artist}" if extracted_artist else "thư giãn")
-            return {
-                "action": "PLAY_MEDIA",
-                "title": extracted_title,
-                "artist": extracted_artist,
-                "state": "playing",
-                "response_text": f"Đang tìm phát bài '{display_label}' cho bạn."
-            }
-
-        # 5. SMART_HOME
-        if any(k in t for k in ["bật đèn", "tắt đèn", "máy lạnh", "điều hòa", "khóa cửa"]):
-            dev_status = "ON" if "bật" in t else "OFF"
-            dev_name = "Đèn phòng khách" if "đèn" in t else "Máy lạnh"
-            return {
-                "action": "SMART_HOME",
-                "devices": [
-                    {"name": dev_name, "status": dev_status},
-                    {"name": "Máy lạnh", "status": "24°C"},
-                    {"name": "Cửa chính", "status": "LOCKED"}
-                ],
-                "response_text": f"Đã thực hiện: {dev_name} chuyển sang trạng thái {dev_status}."
-            }
-
-        # 6. SYSTEM (State 0 / State 1)
-        if any(k in t for k in ["ngủ", "tắt gương", "tắt màn hình", "sleep", "nghỉ ngơi"]):
-            return {
-                "action": "SYSTEM",
-                "state": 0,
-                "response_text": "Gương chuyển sang chế độ ngủ. Chúc bạn một ngày tốt lành!"
-            }
-        if any(k in t for k in ["thức dậy", "bật gương", "mở màn hình", "wake up", "chào buổi sáng"]):
-            return {
-                "action": "SYSTEM",
-                "state": 1,
-                "response_text": "Chào mừng bạn trở lại! Toàn bộ thông tin đã sẵn sàng."
-            }
-
-        # 7. GET_TIME / GET_DATE
-        if any(k in t for k in ["mấy giờ", "thời gian", "giờ rồi", "xem giờ"]):
-            from datetime import datetime
-            now_str = datetime.now().strftime("%H:%M")
-            return {
-                "action": "GET_TIME",
-                "response_text": f"Bây giờ là {now_str}."
-            }
-        if any(k in t for k in ["ngày mấy", "hôm nay là ngày", "thứ mấy", "ngày bao nhiêu", "ngày hôm nay"]):
-            from datetime import datetime
-            weekdays = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
-            now = datetime.now()
-            day_name = weekdays[now.weekday()]
-            date_str = now.strftime(f"{day_name}, ngày %d/%m/%Y")
-            return {
-                "action": "GET_DATE",
-                "response_text": f"Hôm nay là {date_str}."
-            }
-
-        # 8. SHOW_WEATHER
-        if any(k in t for k in ["thời tiết", "trời mưa", "nhiệt độ"]):
-            return {
-                "action": "SHOW_WEATHER",
-                "response_text": "Thời tiết hôm nay trời trong xanh, nhiệt độ 28°C, độ ẩm 65% rất dễ chịu."
-            }
-
-        # 9. GET_CALENDAR
-        if any(k in t for k in ["lịch trình", "lịch học", "thời khóa biểu", "thời khoá biểu", "hôm nay có gì", "ngày mai có gì", "có tiết", "có lịch", "lịch hẹn", "sự kiện", "calendar"]) or (("lịch" in t or "tiết" in t) and any(w in t for w in ["hôm nay", "ngày mai", "ngày mốt", "thứ", "tuần", "tháng"])):
-            return {
-                "action": "GET_CALENDAR",
-                "query": text,
-                "response_text": ""
-            }
-
-        # 10. NONE (Hội thoại chung hoặc câu chào)
-        if any(k in t for k in ["chào", "hello", "hi", "bạn là ai", "tên gì", "giới thiệu"]):
-            return {
-                "action": "NONE",
-                "response_text": "Chào bạn! Tôi là Trợ lý AI trên gương ma thuật. Rất vui được hỗ trợ bạn hôm nay!"
-            }
-
-        if self.is_api_active():
-            err = getattr(self, "last_api_error", "").lower()
-            if "permission_denied" in err or "billing" in err:
-                msg = "Dự án Google Cloud của khóa API này chưa bật gói Free Tier. Bạn vui lòng vào aistudio.google.com và chọn 'Create API key in new project' để dùng miễn phí nhé."
-            elif "resource_exhausted" in err or "429" in err:
-                msg = "Hệ thống AI đang tạm thời đạt giới hạn yêu cầu (Rate Limit). Bạn vui lòng đợi khoảng 1 phút rồi hỏi lại nhé!"
-            elif "api_key" in err or "invalid" in err:
-                msg = "Khóa API Gemini chưa hợp lệ hoặc chưa được cấp quyền. Bạn hãy kiểm tra lại file .env nhé."
-            elif any(k in err for k in ["nameresolution", "connection", "network", "errno -3", "timeout"]):
-                msg = "Chưa kết nối được với Internet để gọi máy chủ AI. Bạn hãy kiểm tra lại kết nối mạng nhé."
-            else:
-                msg = "Tạm thời không thể kết nối tới máy chủ AI. Bạn hãy thử lại sau nhé!"
-            return {
-                "action": "NONE",
-                "response_text": msg
-            }
-        else:
-            return {
-                "action": "NONE",
-                "response_text": "Tôi chưa hiểu câu hỏi của bạn. (💡 Cấu hình GEMINI_API_KEY để trò chuyện tự do)"
-            }
+        result = fast_intent(text, getattr(self, '_last_intent', None)) or safe_reply(
+            'Tôi chưa hiểu rõ yêu cầu khi dịch vụ AI không khả dụng. Bạn nói cụ thể hơn nhé.')
+        result = validate_intent(result, text) or safe_reply()
+        result['_tier'] = 'Tier 4: Validated Offline'
+        return result
 
     async def analyze_vision_with_gemini(self, image_path: str) -> Dict[str, Any]:
         """Dùng Gemini Vision để nhận diện đồ vật từ ảnh webcam chụp được"""
         if not self.client:
-            return {
-                "detections": [
-                    {"label": "Khuôn mặt người dùng", "confidence": "98%"},
-                    {"label": "Phòng làm việc", "confidence": "92%"},
-                    {"label": "Ánh sáng tự nhiên", "confidence": "89%"}
-                ],
-                "summary": "Đã nhận diện các đối tượng trước gương."
-            }
+            return {'status': 'unavailable', 'source': 'gemini_vision', 'detections': [],
+                    'observed_at': local_now().isoformat(), 'summary': 'Chưa kết nối được dịch vụ nhận diện hình ảnh.'}
 
         try:
             loop = asyncio.get_running_loop()
@@ -1202,12 +685,12 @@ class AIEngine:
                 vision_prompt = """
                 Hãy quan sát hình ảnh vừa chụp từ webcam gương thông minh và phân tích:
                 1. Liệt kê 3 đến 5 vật thể hoặc đặc điểm nổi bật nhất nhìn thấy trong ảnh.
-                2. Với mỗi vật thể, cung cấp nhãn 'label' (tiếng Việt ngắn gọn) và độ tin cậy 'confidence' (ví dụ '95%').
+                2. Với mỗi vật thể, chỉ cung cấp nhãn 'label' tiếng Việt; không đưa ra phần trăm tin cậy.
                 3. Viết 1 câu nhận xét tóm tắt 'summary' ngắn gọn (dưới 20 từ).
                 
                 Trả về JSON thuần:
                 {
-                   "detections": [{"label": "Tên vật thể", "confidence": "95%"}],
+                   "detections": [{"label": "Tên vật thể"}],
                    "summary": "Mô tả ngắn gọn..."
                 }
                 """
@@ -1217,7 +700,8 @@ class AIEngine:
                     "gemini-flash-lite-latest"
                 ]
                 response = None
-                for m in models_to_try:
+                for m in models_to_try[:2]:
+                    check_budget()
                     try:
                         response = self.client.models.generate_content(
                             model=m,
@@ -1226,6 +710,7 @@ class AIEngine:
                                 vision_prompt
                             ],
                             config=types.GenerateContentConfig(
+                        http_options=sdk_http_options(),
                                 response_mime_type="application/json",
                                 temperature=0.1,
                                 max_output_tokens=150
@@ -1246,15 +731,23 @@ class AIEngine:
                 parsed = json.loads(clean_text)
                 if isinstance(parsed, list) and len(parsed) > 0 and isinstance(parsed[0], dict):
                     parsed = parsed[0]
-                return parsed
+                if not isinstance(parsed, dict) or not isinstance(parsed.get('detections'), list):
+                    raise ValueError('Invalid vision result')
+                detections = []
+                for item in parsed['detections']:
+                    if not isinstance(item, dict) or not isinstance(item.get('label'), str):
+                        raise ValueError('Invalid vision label')
+                    if item['label'].strip():
+                        detections.append({'label': item['label'].strip()})
+                summary = parsed.get('summary')
+                return {'status': 'available' if detections else 'empty', 'source': 'gemini_vision',
+                        'detections': detections, 'summary': summary if isinstance(summary, str) else ''}
 
-            return await loop.run_in_executor(None, _call_vision)
+            result = await run_blocking(_call_vision, key='vision.gemini', timeout=setting('VISION_TIMEOUT', 15), breaker=True)
+            result['observed_at'] = local_now().isoformat()
+            return result
         except Exception as e:
-            print(f"[!] Lỗi khi gọi Gemini Vision ({e})")
-            return {
-                "detections": [
-                    {"label": "Khuôn mặt người dùng", "confidence": "98%"},
-                    {"label": "Không gian phòng", "confidence": "91%"}
-                ],
-                "summary": "Đã ghi nhận khung hình từ camera."
-            }
+            print(f"[!] Gemini Vision failed: {type(e).__name__}")
+            return {'status': 'unavailable', 'source': 'gemini_vision', 'detections': [],
+                    'observed_at': local_now().isoformat(),
+                    'summary': 'Không thể nhận diện hình ảnh lúc này. Bạn thử lại sau nhé.'}

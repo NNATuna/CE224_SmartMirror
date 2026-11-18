@@ -13,6 +13,7 @@ Hệ thống chuyển đổi văn bản thành giọng nói tiếng Việt cho G
 """
 
 import asyncio
+from backend.utils.execution import Deadline, current_deadline, call_sync, setting, remaining, WorkTimeout
 import hashlib
 import math
 import os
@@ -22,6 +23,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+from dataclasses import dataclass, field
 import threading
 import time
 from typing import Optional, Callable, List
@@ -134,53 +137,73 @@ def split_sentences(text: str) -> List[str]:
     return sentences if sentences else [text.strip()]
 
 
+@dataclass(eq=False)
+class SpeechSession:
+    """All mutable playback resources belong to one utterance."""
+
+    deadline: object = None
+    on_finish: Optional[Callable] = None
+    on_event: Optional[Callable] = None
+    stopped: threading.Event = field(default_factory=threading.Event)
+    done: threading.Event = field(default_factory=threading.Event)
+    condition: threading.Condition = field(default_factory=threading.Condition)
+    slots: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(8))
+    results: dict = field(default_factory=dict)
+    submitted: int = 0
+    closed: bool = False
+    failed: bool = False
+    process: object = None
+
+
 class TTSService:
-    """
-    Hệ thống chuyển đổi văn bản thành giọng nói tiếng Việt tối ưu hóa trải nghiệm hội thoại:
-    - Sentence-level Streaming TTS: Ngắt câu tự nhiên, phát câu đầu tiên tức thì (~0.35s TTFA)
-      trong khi prefetch ngầm các câu tiếp theo vào hàng đợi.
-    - Barge-in & Interruption: Cắt lời trợ lý tức thì qua Wakeword, lệnh dừng, hoặc click màn hình.
-    - Visual Lip-Sync Waveform: Phát xung biên độ nhịp điệu giọng nói (4-6Hz) tới SiriWave & bong bóng AI.
-    - Smart MD5 Cache: Lưu trữ âm thanh trên đĩa, phản hồi 0.001s ngoại tuyến 100%.
+    """Ordered speech with two synthesis workers and bounded prefetch.
+
+    Cancellation cannot abort a gTTS call already inside its SDK. Its result is
+    discarded; only the active session may play, emit amplitude or unmute mic.
     """
 
     def __init__(self, cache_dir: Optional[str] = None):
         self.cache_dir = cache_dir or DEFAULT_CACHE_DIR
         os.makedirs(self.cache_dir, exist_ok=True)
-
-        self.mic = None  # Sẽ được gán từ AudioRecorder
-        self._current_process: Optional[subprocess.Popen] = None
+        self.mic = None
         self._lock = threading.RLock()
+        self._session = None
+        self._amplitude_callback = None
         self.is_enabled = os.getenv("TTS_ENABLED", "true").lower() in ("true", "1", "yes")
-
-        # Trạng thái điều khiển cắt lời & hội thoại
-        self._stop_event = threading.Event()
-        self._is_speaking = False
-
-        # Visual Lip-Sync Waveform
-        self._amplitude_callback: Optional[Callable[[float], None]] = None
-        self._amp_thread: Optional[threading.Thread] = None
-        self._amp_stop_event = threading.Event()
-
-        # Tìm trình phát âm thanh sẵn có trên hệ thống
         self.player_cmd = self._find_audio_player()
-        if self.player_cmd:
-            print(f"[🔊 TTS Service] Đã kích hoạt hệ thống giọng nói tiếng Việt (Trình phát: {self.player_cmd[0]})")
-        else:
-            print("[⚠️ TTS Service] Không tìm thấy mpv / ffplay / cvlc trên máy. TTS sẽ tạm tắt âm thanh.")
+        self._jobs = queue.Queue(maxsize=8)
+        self._shutdown = threading.Event()
+        self._workers = []
+        # Fixed service-wide workers also bound concurrency across interruptions.
+        for _ in range(2):
+            worker = threading.Thread(target=self._synthesize, daemon=True)
+            self._workers.append(worker)
+            worker.start()
+
+    def shutdown(self):
+        self._shutdown.set()
+        self.stop()
+        while True:
+            try:
+                session, _, _ = self._jobs.get_nowait()
+                session.slots.release()
+                self._jobs.task_done()
+            except queue.Empty:
+                break
+        end = time.monotonic() + 1
+        for worker in self._workers:
+            worker.join(timeout=max(0, end-time.monotonic()))
 
     def set_mic(self, mic):
-        """Liên kết với Microphone để tự động khóa mic khi gương nói và khôi phục khi dứt câu"""
         self.mic = mic
 
     def set_amplitude_callback(self, callback: Callable[[float], None]):
-        """Thiết lập callback truyền biên độ âm thanh cho giao diện SiriWave / ChatBubble"""
         self._amplitude_callback = callback
 
     @property
     def is_speaking(self) -> bool:
-        """Kiểm tra trợ lý có đang phát giọng nói qua loa hay không"""
-        return self._is_speaking
+        with self._lock:
+            return self._session is not None and not self._session.done.is_set()
 
     @staticmethod
     def _find_audio_player() -> Optional[list]:
@@ -193,97 +216,157 @@ class TTSService:
             return ["cvlc", "--play-and-exit", "-q"]
         return None
 
-    def _start_amplitude_streamer(self):
-        """Mô phỏng nhịp điệu biên độ giọng nói tự nhiên (4-6Hz) gửi về cho SiriWave trong khi phát"""
-        self._amp_stop_event.clear()
-
-        def _amp_worker():
-            t0 = time.time()
-            while not self._amp_stop_event.is_set():
-                if not self._is_speaking:
-                    break
-                elapsed = time.time() - t0
-                # Giả lập envelope giọng nói sinh học: nhịp âm tiết (~4.5Hz) phối hợp hài hòa
-                w1 = math.sin(elapsed * 28.0) * 0.28
-                w2 = math.sin(elapsed * 12.0) * 0.16
-                jitter = (random.random() - 0.5) * 0.12
-                # Vi ngắt tự nhiên giữa các từ
-                if random.random() < 0.05:
-                    amp = 0.06
-                else:
-                    amp = max(0.20, min(0.92, 0.54 + w1 + w2 + jitter))
-
-                if self._amplitude_callback:
-                    try:
-                        self._amplitude_callback(round(amp, 3))
-                    except Exception:
-                        pass
-                time.sleep(0.045)  # ~22fps
-
-            if self._amplitude_callback:
-                try:
-                    self._amplitude_callback(0.0)
-                except Exception:
-                    pass
-
-        self._amp_thread = threading.Thread(target=_amp_worker, daemon=True)
-        self._amp_thread.start()
-
-    def _stop_amplitude_streamer(self):
-        """Dừng mô phỏng biên độ giọng nói và đưa sóng về 0"""
-        self._amp_stop_event.set()
-        if self._amplitude_callback:
+    @staticmethod
+    def _callback(callback, *args):
+        if callback:
             try:
-                self._amplitude_callback(0.0)
-            except Exception:
-                pass
+                callback(*args)
+            except Exception as exc:
+                print(f"[TTS] Callback failed: {exc}")
 
-    def stop(self):
-        """
-        Cắt lời ngay lập tức (Barge-in):
-        - Hủy tiến trình phát âm thanh hiện tại
-        - Hủy hàng đợi các câu còn lại
-        - Dừng visual lip-sync sóng âm
-        - Mở lại microphone tức thì cho người dùng nói lệnh mới
-        """
+    def _emit_amplitude(self, session, value):
         with self._lock:
-            self._stop_event.set()
-            self._amp_stop_event.set()
+            if self._session is session and not session.stopped.is_set():
+                self._callback(self._amplitude_callback, value)
 
-            if hasattr(self, "_stream_queue") and self._stream_queue:
-                try:
-                    self._stream_queue.put(None)
-                except Exception:
-                    pass
+    def _amplitude_worker(self, session):
+        started = time.monotonic()
+        while not session.stopped.is_set() and not session.done.is_set():
+            elapsed = time.monotonic() - started
+            amp = max(0.2, min(0.92, 0.54 + math.sin(elapsed * 28) * 0.28
+                               + math.sin(elapsed * 12) * 0.16 + random.uniform(-0.06, 0.06)))
+            self._emit_amplitude(session, round(amp, 3))
+            session.stopped.wait(0.045)
 
-            if self._current_process and self._current_process.poll() is None:
+    def _resume_mic(self, guard):
+        if self.mic and hasattr(self.mic, "resume_after_tts"):
+            self._callback(self.mic.resume_after_tts, guard)
+
+    def stop(self, session=None):
+        """Stop only the requested session; old cleanup cannot stop a new one."""
+        with self._lock:
+            target = session or self._session
+            if target is None or target.done.is_set():
+                return
+            target.stopped.set()
+            with target.condition:
+                target.condition.notify_all()
+            process = target.process
+            if process and process.poll() is None:
                 try:
-                    self._current_process.terminate()
-                    self._current_process.wait(timeout=0.15)
+                    process.terminate()
+                    process.wait(timeout=0.15)
                 except Exception:
                     try:
-                        self._current_process.kill()
+                        process.kill()
                     except Exception:
                         pass
-                self._current_process = None
+            target.done.set()
+            if self._session is target:
+                self._session = None
+                self._callback(self._amplitude_callback, 0.0)
+                self._resume_mic(0.10)
+                self._callback(target.on_event, "cancelled")
 
-            self._is_speaking = False
-
-        if self._amplitude_callback:
+    def _synthesize(self):
+        while not self._shutdown.is_set():
             try:
-                self._amplitude_callback(0.0)
-            except Exception:
-                pass
-
-        if self.mic and hasattr(self.mic, "resume_after_tts"):
+                session, index, text = self._jobs.get(timeout=0.1)
+            except queue.Empty:
+                continue
             try:
-                self.mic.resume_after_tts(guard_seconds=0.10)
-            except Exception:
-                pass
+                if session.stopped.is_set():
+                    continue
+                try:
+                    token = current_deadline.set(session.deadline)
+                    try:
+                        path = self._cached_audio_file(text) or call_sync(self._generate_audio_file, text,
+                            key='tts.synthesis', timeout=setting('TTS_SENTENCE_TIMEOUT', 8), breaker=True)
+                    finally:
+                        current_deadline.reset(token)
+                except Exception as exc:
+                    print(f"[TTS] Synthesis failed: {exc}")
+                    path = None
+                with session.condition:
+                    if not session.stopped.is_set() and not session.done.is_set():
+                        session.results[index] = path
+                        session.condition.notify_all()
+            finally:
+                self._jobs.task_done()
+
+    def _play(self, session):
+        index = 0
+        try:
+            while not session.stopped.is_set():
+                try:
+                    session.deadline.remaining()
+                except WorkTimeout:
+                    session.failed = True
+                    break
+                with session.condition:
+                    session.condition.wait_for(lambda: session.stopped.is_set()
+                        or index in session.results
+                        or (session.closed and index == session.submitted), timeout=.1)
+                    if index not in session.results and not session.stopped.is_set() and not (session.closed and index == session.submitted):
+                        continue
+                    if session.stopped.is_set() or (session.closed and index == session.submitted):
+                        break
+                    path = session.results.pop(index)
+                session.slots.release()
+                index += 1
+                if not path or not os.path.exists(path):
+                    session.failed = True
+                    continue
+                process = None
+                try:
+                    with self._lock:
+                        if self._session is not session or session.stopped.is_set():
+                            break
+                        process = subprocess.Popen(self.player_cmd + [path],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        session.process = process
+                    if index == 1: self._callback(session.on_event, 'player_started')
+                    if process.wait(timeout=session.deadline.remaining()) != 0 and not session.stopped.is_set():
+                        session.failed = True
+                except Exception as exc:
+                    session.failed = True
+                    if process and process.poll() is None:
+                        try:
+                            process.kill()
+                            process.wait(timeout=.2)
+                        except Exception:
+                            pass
+                    print(f"[TTS] Playback failed: {type(exc).__name__}")
+                finally:
+                    with self._lock:
+                        if session.process is process:
+                            session.process = None
+        finally:
+            with self._lock:
+                if self._session is session and not session.stopped.is_set():
+                    session.done.set()
+                    self._session = None
+                    self._callback(self._amplitude_callback, 0.0)
+                    self._resume_mic(0.25)
+                    self._callback(session.on_event, "error" if session.failed else "finished")
+                    self._callback(session.on_finish)
+
+    def _cached_audio_file(self, clean_text):
+        text_hash = hashlib.md5(clean_text.strip().lower().encode('utf-8')).hexdigest()
+        path = os.path.join(self.cache_dir, text_hash + '.mp3')
+        try:
+            return path if os.path.getsize(path) > 1000 else None
+        except OSError:
+            return None
 
     def _generate_audio_file(self, clean_text: str) -> Optional[str]:
         """Tạo file âm thanh MP3 từ text hoặc lấy từ cache"""
-        if not clean_text or not HAS_GTTS:
+        if not clean_text:
+            return None
+        cached = self._cached_audio_file(clean_text)
+        if cached:
+            return cached
+        if not HAS_GTTS:
             return None
 
         # Tính toán hash md5 làm tên file cache
@@ -294,10 +377,13 @@ class TTSService:
         if os.path.exists(cache_path) and os.path.getsize(cache_path) > 1000:
             return cache_path
 
-        temp_path = cache_path + ".tmp"
+        fd, temp_path = tempfile.mkstemp(prefix=text_hash + "-", suffix=".tmp", dir=self.cache_dir)
+        os.close(fd)
         try:
-            tts = gTTS(text=clean_text, lang="vi", slow=False)
+            tts = gTTS(text=clean_text, lang="vi", slow=False,
+                       timeout=(remaining(2), remaining(setting('TTS_SENTENCE_TIMEOUT', 8))))
             tts.save(temp_path)
+            remaining()
             os.replace(temp_path, cache_path)
             return cache_path
         except Exception as e:
@@ -307,226 +393,86 @@ class TTSService:
                     os.remove(temp_path)
                 except OSError:
                     pass
-            return None
+            raise
 
-    def speak(self, text: str, wait: bool = False, on_finish: Optional[Callable] = None):
-        """
-        Phát giọng nói tiếng Việt tối ưu bằng Sentence-level Streaming:
-        - Tách câu tự nhiên
-        - Phát câu 1 lập tức (~0.35s)
-        - Prefetch ngầm câu 2, 3... trong khi câu 1 đang phát
-        - Hỗ trợ cắt lời (Barge-in) bất kỳ lúc nào
-        """
-        if not self.is_enabled or not text or not self.player_cmd:
-            if on_finish:
-                try:
-                    on_finish()
-                except Exception:
-                    pass
-            return
-
-        clean_text = clean_text_for_speech(text)
-        if not clean_text:
-            if on_finish:
-                try:
-                    on_finish()
-                except Exception:
-                    pass
-            return
-
-        sentences = split_sentences(clean_text)
-        if not sentences:
-            if on_finish:
-                try:
-                    on_finish()
-                except Exception:
-                    pass
-            return
-
-        def _worker():
-            with self._lock:
-                # Dừng bất kỳ câu nói trước đó nếu đang chạy
-                self.stop()
-                self._stop_event.clear()
-                self._is_speaking = True
-
-            # 1. KHÓA MICROPHONE để chống thu ngược âm thanh gương nói (Acoustic Echo Prevention)
+    def start_streaming_speech(self, on_finish: Optional[Callable] = None,
+                               on_event: Optional[Callable] = None):
+        """Return an explicit session handle for subsequent feed/finish calls."""
+        with self._lock:
+            if self._shutdown.is_set(): raise RuntimeError("TTS is closed")
+            self.stop()
+            session = SpeechSession(deadline=Deadline(setting('TTS_SESSION_TIMEOUT', 180), current_deadline.get()),
+                                    on_finish=on_finish, on_event=on_event)
+            self._session = session
+            self._callback(on_event, "started")
+            if not self.is_enabled or not self.player_cmd:
+                session.done.set()
+                session.closed = True
+                self._session = None
+                self._callback(on_event, "skipped")
+                self._callback(on_finish)
+                return session
             if self.mic and hasattr(self.mic, "pause_for_tts"):
-                try:
-                    self.mic.pause_for_tts()
-                except Exception:
-                    pass
+                self._callback(self.mic.pause_for_tts)
+            threading.Thread(target=self._amplitude_worker, args=(session,), daemon=True).start()
+            threading.Thread(target=self._play, args=(session,), daemon=True).start()
+            return session
 
-            # 2. Khởi động dải sóng âm thanh Visual Lip-Sync
-            self._start_amplitude_streamer()
-
+    def feed_sentence(self, sentence: str, session=None):
+        """Bound pending audio; async callers must feed through asyncio.to_thread."""
+        target = session or self._session
+        text = clean_text_for_speech(sentence)
+        if target is None or not text:
+            return False
+        while not target.stopped.is_set() and not target.done.is_set():
             try:
-                # 3. Pipeline Sentence Streaming: Prefetch song song bằng Queue
-                audio_queue: queue.Queue = queue.Queue()
+                target.deadline.remaining()
+            except WorkTimeout:
+                return False
+            if target.slots.acquire(timeout=0.05):
+                break
+        else:
+            return False
+        # Reserve sequence number before synthesis starts, never on completion.
+        with target.condition:
+            if target.closed or target.stopped.is_set() or target.done.is_set():
+                target.slots.release()
+                return False
+            index = target.submitted
+            target.submitted += 1
+        while not target.stopped.is_set():
+            try:
+                self._jobs.put((target, index, text), timeout=0.05)
+                return True
+            except queue.Full:
+                continue
+        return False
 
-                def _prefetcher():
-                    for s in sentences:
-                        if self._stop_event.is_set():
-                            break
-                        fpath = self._generate_audio_file(s)
-                        if self._stop_event.is_set():
-                            break
-                        audio_queue.put(fpath)
-                    audio_queue.put(None)  # Dấu hiệu kết thúc toàn bộ câu
+    def finish_streaming(self, session=None):
+        target = session or self._session
+        if target is not None:
+            with target.condition:
+                target.closed = True
+                target.condition.notify_all()
 
-                prefetch_thread = threading.Thread(target=_prefetcher, daemon=True)
-                prefetch_thread.start()
+    def speak(self, text: str, wait: bool = False, on_finish: Optional[Callable] = None,
+              on_event: Optional[Callable] = None):
+        session = self.start_streaming_speech(on_finish=on_finish, on_event=on_event)
 
-                # 4. Phát tuần tự từng câu ngay khi câu đó sẵn sàng
-                for idx, sent_text in enumerate(sentences):
-                    if self._stop_event.is_set():
+        def feed():
+            try:
+                for sentence in split_sentences(clean_text_for_speech(text)):
+                    if not self.feed_sentence(sentence, session=session):
                         break
-
-                    try:
-                        audio_file = audio_queue.get(timeout=7.0)
-                    except Exception:
-                        audio_file = None
-
-                    if self._stop_event.is_set() or not audio_file or not os.path.exists(audio_file):
-                        continue
-
-                    try:
-                        cmd = self.player_cmd + [audio_file]
-                        with self._lock:
-                            if self._stop_event.is_set():
-                                break
-                            self._current_process = subprocess.Popen(
-                                cmd,
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL
-                            )
-                        self._current_process.wait()
-                    except Exception as ex:
-                        print(f"[!] Lỗi khi phát câu TTS #{idx + 1}: {ex}")
-                    finally:
-                        with self._lock:
-                            self._current_process = None
-
             finally:
-                self._stop_amplitude_streamer()
-                self._is_speaking = False
-
-                # Đợi một khoảng ngắn (0.25s) để âm vang tiêu tán trước khi mở lại micro
-                time.sleep(0.25)
-                if self.mic and hasattr(self.mic, "resume_after_tts"):
-                    try:
-                        self.mic.resume_after_tts(guard_seconds=0.25)
-                    except Exception:
-                        pass
-
-                if on_finish and not self._stop_event.is_set():
-                    try:
-                        on_finish()
-                    except Exception:
-                        pass
+                self.finish_streaming(session=session)
 
         if wait:
-            _worker()
-        else:
-            threading.Thread(target=_worker, daemon=True).start()
-
-    def start_streaming_speech(self, on_finish: Optional[Callable] = None):
-        """
-        Khởi động phiên phát âm thanh dạng luồng (On-the-fly Streaming TTS).
-        Mỗi khi LLM sinh xong một câu, câu đó được đẩy ngay vào hàng đợi để phát ra loa tức thì,
-        không cần đợi cả đoạn văn hay câu chuyện dài kết thúc.
-        """
-        if not self.is_enabled or not self.player_cmd:
-            if on_finish:
-                try:
-                    on_finish()
-                except Exception:
-                    pass
-            return
-
-        with self._lock:
-            self.stop()
-            self._stop_event.clear()
-            self._is_speaking = True
-
-        if self.mic and hasattr(self.mic, "pause_for_tts"):
-            try:
-                self.mic.pause_for_tts()
-            except Exception:
-                pass
-
-        self._start_amplitude_streamer()
-        self._stream_queue = queue.Queue()
-
-        def _player_loop():
-            try:
-                while not self._stop_event.is_set():
-                    try:
-                        audio_file = self._stream_queue.get(timeout=25.0)
-                    except Exception:
-                        break
-
-                    if audio_file is None or self._stop_event.is_set():
-                        break
-
-                    if not os.path.exists(audio_file):
-                        continue
-
-                    try:
-                        cmd = self.player_cmd + [audio_file]
-                        with self._lock:
-                            if self._stop_event.is_set():
-                                break
-                            self._current_process = subprocess.Popen(
-                                cmd,
-                                stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL
-                            )
-                        self._current_process.wait()
-                    except Exception as ex:
-                        print(f"[!] Lỗi phát câu streaming TTS: {ex}")
-                    finally:
-                        with self._lock:
-                            self._current_process = None
-            finally:
-                self._stop_amplitude_streamer()
-                self._is_speaking = False
-
-                time.sleep(0.25)
-                if self.mic and hasattr(self.mic, "resume_after_tts"):
-                    try:
-                        self.mic.resume_after_tts(guard_seconds=0.25)
-                    except Exception:
-                        pass
-
-                if on_finish and not self._stop_event.is_set():
-                    try:
-                        on_finish()
-                    except Exception:
-                        pass
-
-        threading.Thread(target=_player_loop, daemon=True).start()
-
-    def feed_sentence(self, sentence: str):
-        """Đẩy một câu đơn lẻ vừa xuất hiện từ LLM Stream vào để tạo audio và phát ngay lập tức"""
-        if not sentence or self._stop_event.is_set():
-            return
-        clean_s = clean_text_for_speech(sentence)
-        if not clean_s or self._stop_event.is_set():
-            return
-
-        def _synth_worker():
-            fpath = self._generate_audio_file(clean_s)
-            if fpath and os.path.exists(fpath) and not self._stop_event.is_set():
-                if hasattr(self, "_stream_queue") and self._stream_queue:
-                    self._stream_queue.put(fpath)
-
-        threading.Thread(target=_synth_worker, daemon=True).start()
-
-    def finish_streaming(self):
-        """Báo hiệu đã nhận xong toàn bộ các câu trong luồng streaming"""
-        if hasattr(self, "_stream_queue") and self._stream_queue:
-            self._stream_queue.put(None)
+            feed()
+            session.done.wait()
+        elif not session.done.is_set():
+            threading.Thread(target=feed, daemon=True).start()
+        return session
 
     async def speak_async(self, text: str):
         """Phương thức bất đồng bộ cho asyncio"""
@@ -536,13 +482,15 @@ class TTSService:
 
 # Singleton Instance
 _tts_instance: Optional[TTSService] = None
+_tts_lock = threading.Lock()
 
 def get_tts_engine() -> TTSService:
     """Trả về Singleton instance của TTSService"""
     global _tts_instance
-    if _tts_instance is None:
-        _tts_instance = TTSService()
-    return _tts_instance
+    with _tts_lock:
+        if _tts_instance is None or _tts_instance._shutdown.is_set():
+            _tts_instance = TTSService()
+        return _tts_instance
 
 
 if __name__ == "__main__":

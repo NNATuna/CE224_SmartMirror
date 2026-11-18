@@ -2,7 +2,9 @@
 
 import asyncio
 import base64
+from image_fixture import jpeg_bytes
 import json
+from urllib.parse import unquote
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -36,7 +38,7 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
         self.backend.clients = [client]
         await self.backend.set_state(1, text="Thức dậy", sub_state="idle")
         self.assertEqual(json.loads(client.send.call_args.args[0]), {
-            "state": 1, "text": "Thức dậy", "subState": "idle",
+            "state": 1, "text": "Thức dậy", "subState": "idle", "version": 1, "seq": 1,
         })
         self.assertEqual(self.backend.current_state, 1)
         self.backend.display.turn_on.assert_called_once()
@@ -61,7 +63,8 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
         await self.backend.open_photo_preview()
         self.assertTrue(self.backend.photo_mode_active)
         self.backend.mic.start_photo_mode.assert_called_once_with(timeout_sec=60.0)
-        self.assertEqual(self.backend.broadcast.call_args.args[0]["action"], "OPEN_PHOTO_PREVIEW")
+        self.assertEqual([call.args[0]["action"] for call in self.backend.broadcast.call_args_list],
+                         ["OPEN_PHOTO_PREVIEW", "PHOTO_STATE", "TTS_STARTED"])
         await self.backend.cancel_photo_mode(speak=False)
         self.assertFalse(self.backend.photo_mode_active)
         self.backend.mic.stop_photo_mode.assert_called_once()
@@ -82,9 +85,10 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.backend.mic)
 
     async def test_websocket_photo_message_is_saved_and_broadcast(self):
-        image = b"test-image-bytes"
-        message = json.dumps({"action": "CLIENT_PHOTO_CAPTURED",
-                              "data_url": "data:image/jpeg;base64," + base64.b64encode(image).decode()})
+        image = jpeg_bytes()
+        data_url = "data:image/jpeg;base64," + base64.b64encode(image).decode()
+        backend = self.backend
+        confirmed = asyncio.Event()
 
         class Client:
             remote_address = ("127.0.0.1", 12345)
@@ -92,22 +96,30 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
 
             def __aiter__(self):
                 async def messages():
-                    yield message
+                    await backend.open_photo_preview()
+                    session_id = backend._photo_session.session_id
+                    yield json.dumps({'action': 'PHOTO_PREVIEW_READY', 'photo_session_id': session_id, 'success': True})
+                    await backend.start_photo_countdown()
+                    yield json.dumps({'action': 'PHOTO_CAPTURE_STARTED', 'photo_session_id': session_id})
+                    yield json.dumps({'action': 'CLIENT_PHOTO_CAPTURED', 'photo_session_id': session_id, 'data_url': data_url})
+                    await asyncio.wait_for(confirmed.wait(), 2)
                 return messages()
 
-        self.backend.broadcast = AsyncMock()
-        self.backend._build_photo_payload = Mock(return_value={
+        def record(payload):
+            if payload.get('action') == 'PHOTO_CAPTURED': confirmed.set()
+        backend.broadcast = AsyncMock(side_effect=record)
+        backend._build_photo_payload = Mock(return_value={
             "action": "PHOTO_CAPTURED", "photo_url": "http://example.test/photo",
         })
         with TemporaryDirectory() as directory, patch(
-            "backend.transport.websocket_server.SCREENSHOT_DIR", directory,
+            "backend.services.photo_service.SCREENSHOT_DIR", directory,
         ):
-            await self.backend._handle_connection(Client())
+            await backend._handle_connection(Client())
             photos = list(Path(directory).glob("photo_*.jpg"))
             self.assertEqual(len(photos), 1)
             self.assertEqual(photos[0].read_bytes(), image)
-        self.backend.broadcast.assert_awaited_once()
-        self.assertFalse(self.backend.clients)
+        self.assertEqual(backend._photo_session.state, 'completed')
+        self.assertFalse(backend.clients)
 
     async def test_server_lifecycle_uses_same_backend_handler(self):
         server = Mock()
@@ -116,7 +128,8 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
         with patch("backend.transport.websocket_server.websockets.serve",
                    new=AsyncMock(return_value=server)) as serve:
             await self.backend.start_server()
-            serve.assert_awaited_once_with(self.backend._handle_connection, "127.0.0.1", 18085)
+            self.assertEqual(serve.call_args.args, (self.backend._accept_connection, "127.0.0.1", 18085))
+            self.assertEqual(serve.call_args.kwargs["max_queue"], 4)
         self.backend.start_photo_http_server.assert_awaited_once()
         await self.backend.stop_server()
         server.close.assert_called_once()
@@ -137,13 +150,13 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue({"/", "/gallery", "/view/{filename}", "/stream_music"} <= routes.keys())
             handler = next(route.handler for route in app.router.routes()
                            if route.resource.canonical == "/stream_music" and route.method == "GET")
-            self.assertEqual((await handler(SimpleNamespace(query={}))).status, 400)
+            self.assertEqual((await handler(SimpleNamespace(query={}, headers={}))).status, 400)
             song = Path(directory, "Sample Music.m4a")
             song.write_bytes(b"cached audio")
             self.backend.find_local_music_track = Mock(return_value={
                 "audio_url": "/modules/MMM-StateControl/music/" + song.name,
             })
-            response = await handler(SimpleNamespace(query={"q": "Sample Music"}))
+            response = await handler(SimpleNamespace(query={"q": "Sample Music"}, headers={}))
             self.assertEqual(response.status, 200)
             self.assertEqual(Path(response._path), song)
             self.assertEqual(response.headers["Accept-Ranges"], "bytes")
@@ -161,7 +174,8 @@ class BackendStructureTests(unittest.IsolatedAsyncioTestCase):
         ):
             Path(directory, "Nơi Này Có Anh.m4a").write_bytes(b"cached audio")
             result = self.backend.find_local_music_track("Nơi này có anh")
-            self.assertEqual(result["audio_url"], "/modules/MMM-StateControl/music/Nơi Này Có Anh.m4a")
+            self.assertEqual(unquote(result["audio_url"]), "/modules/MMM-StateControl/music/Nơi Này Có Anh.m4a")
+            self.assertNotIn(' ', result['audio_url'])
 
 
 if __name__ == "__main__":

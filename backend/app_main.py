@@ -1,25 +1,4 @@
-"""
-====================================================================
-      SMART MIRROR APPLIANCE — MAIN PRODUCTION RUNNER (APP_MAIN)
-====================================================================
-File điều phối trung tâm (Master Appliance Entry Point):
-1. WebSocket Server: ws://0.0.0.0:8085 (Giao tiếp 2 chiều với MagicMirror² UI).
-2. Hardware & Drivers:
-   - USB Microphone: Thu âm 16kHz, đo RMS phát sóng SiriWave mỗi ~45ms.
-   - Pre-amp Gain: Tự động khuếch đại tín hiệu mic yếu (mặc định 3.2x).
-   - VAD Thông Minh: Tự động nhận diện mức ồn phòng và ngắt câu sau 0.8s im lặng.
-   - USB Camera: OpenCV chụp ảnh chất lượng cao & quét thị giác Gemini Vision.
-   - Display Manager: Điều khiển nguồn màn hình phần cứng DPMS (State 0 / 1).
-3. AI Voice Pipeline Toàn Diện:
-   - Wakeword Engine: openWakeWord nhận diện 'Hey Mirror' tại chỗ (< 20ms).
-   - Hybrid STT Engine: Groq Whisper Large v3 (0.25s) ➔ Google Cloud Speech (0.7s)
-     ➔ Local Zipformer-30M INT8 Offline Fallback.
-   - Gemini NLU Router: Phân loại 10 Action UI & phản hồi giọng điệu trợ lý.
-4. Dual Input (Điều khiển song song):
-   - Nhận diện giọng nói rảnh tay (Hands-free Voice Input qua Mic).
-   - Bàn phím Console: gõ trực tiếp câu lệnh tiếng Việt hoặc phím tắt nhanh.
-====================================================================
-"""
+"""Smart Mirror application runner. Timings and readiness require runtime evidence."""
 
 import argparse
 import asyncio
@@ -42,24 +21,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-# Tự động nạp cấu hình từ .env
-env_file = os.path.join(PROJECT_ROOT, ".env")
-if os.path.exists(env_file):
-    try:
-        from dotenv import load_dotenv
-        load_dotenv(env_file)
-    except ImportError:
-        try:
-            with open(env_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith("#") and "=" in line:
-                        k, v = line.split("=", 1)
-                        k, v = k.strip(), v.strip().strip('"').strip("'")
-                        if k not in os.environ:
-                            os.environ[k] = v
-        except Exception:
-            pass
+from backend.config import load_environment
 
 from backend.mirror_server import MirrorBackend
 from backend.voice.stt_service import get_stt_engine, HybridSTT
@@ -119,21 +81,11 @@ def detect_hardware(cam_index: int = 0, mic_index: Optional[int] = None) -> Tupl
 
 def get_stt_description(stt_engine: Optional[HybridSTT]) -> str:
     """Xác định thông tin chuỗi STT đang hoạt động"""
-    if not stt_engine:
+    if not stt_engine or not stt_engine.is_ready:
         return "🔴 Chưa tải được mô hình STT"
 
-    provider = stt_engine.provider.lower()
-    if provider == "local":
-        return "🟢 Local Zipformer-30M INT8 (100% Offline CPU)"
-
-    if stt_engine.groq_api_key:
-        return "🟢 Groq Whisper Large v3 (~0.25s siêu tốc)"
-    elif stt_engine.sr_recognizer:
-        return "🟢 Google Cloud Speech (~0.7s Free) [Backup: Zipformer-30M]"
-    elif stt_engine.gemini_client:
-        return "🟢 Gemini Flash Lite Audio [Backup: Zipformer-30M]"
-    else:
-        return "🟢 Local Zipformer-30M INT8 (Offline)"
+    sources = ', '.join(stt_engine.configured_sources())
+    return f"Đã cấu hình: {sources} (cloud chưa được thăm dò)"
 
 
 def print_banner(
@@ -150,11 +102,11 @@ def print_banner(
     vad_thresh: float
 ):
     """In giao diện dashboard tổng quan hệ thống khi khởi động"""
-    ai_status = "🟢 Sẵn sàng (Google Gemini Flash API)" if (backend.ai and backend.ai.is_api_active()) else "🟡 Fallback Regex Cục bộ"
+    ai_status = "🟡 Đã cấu hình API (chưa thăm dò mạng)" if (backend.ai and backend.ai.is_api_active()) else "🟡 Fallback Regex Cục bộ"
     cam_status = f"🟢 {cam_info}" if cam_ready else f"🟡 {cam_info}"
     wake_status = f"🟢 Sẵn sàng (openWakeWord 'Hey Mirror' | Ngưỡng {wake_thresh*100:.0f}%)" if wake_ready else "🔴 Chưa tải được mô hình Wakeword"
     stt_status = get_stt_description(stt_engine)
-    disp_status = "🟢 Sẵn sàng (DPMS HDMI Screen Power)" if backend.display else "🟡 Mặc định"
+    disp_status = "🟡 Adapter DPMS (chưa xác nhận màn hình)" if backend.display else "🟡 Mặc định"
 
     mic_full_info = f"{mic_name} | Gain: {gain:.1f}x | VAD: {vad_thresh:.3f}"
 
@@ -163,7 +115,7 @@ def print_banner(
 ║               🔮 SMART MIRROR 2.0 — APPLIANCE BACKEND SERVER                 ║
 ╠══════════════════════════════════════════════════════════════════════════════╣
 ║ • WebSocket Server : ws://{host}:{port:<5}                                          ║
-║ • Microphone Thật  : {mic_full_info:<55}║
+║ • Microphone tìm thấy: {mic_full_info:<55}║
 ║ • Camera Hardware  : {cam_status:<55}║
 ║ • Wakeword Engine  : {wake_status:<55}║
 ║ • Speech-to-Text   : {stt_status:<55}║
@@ -183,63 +135,72 @@ async def console_input_loop(backend: MirrorBackend, stop_event: asyncio.Event):
     if not sys.stdin.isatty():
         return
 
-    def read_line() -> str:
-        try:
-            return sys.stdin.readline().strip()
-        except Exception:
-            return ""
+    loop = asyncio.get_running_loop()
+    lines = asyncio.Queue(maxsize=16)
+    def readable():
+        line = sys.stdin.readline()
+        if not line:
+            loop.remove_reader(sys.stdin.fileno())
+            return
+        if not lines.full(): lines.put_nowait(line.strip())
+    try:
+        loop.add_reader(sys.stdin.fileno(), readable)
+    except (NotImplementedError, PermissionError):
+        return
+    try:
+        while not stop_event.is_set():
+            cmd = await lines.get()
+            if stop_event.is_set():
+                break
+            if not cmd:
+                continue
 
-    while not stop_event.is_set():
-        cmd = await asyncio.to_thread(read_line)
-        if stop_event.is_set():
-            break
-        if not cmd:
-            continue
+            cmd_lower = cmd.lower()
 
-        cmd_lower = cmd.lower()
-
-        if cmd_lower in ["q", "quit", "exit"]:
-            print("\n[🛑 Người dùng yêu cầu dừng] Đang đóng ứng dụng...")
-            stop_event.set()
-            break
-        elif cmd_lower == "0":
-            print(">>> [Phím tắt] Chuyển gương sang State 0 (Ngủ / Màn hình tắt đen)...")
-            await backend.set_sleep()
-        elif cmd_lower == "1":
-            print(">>> [Phím tắt] Chuyển gương sang State 1 (Thức / Màn hình bật sáng)...")
-            await backend.set_active()
-        elif cmd_lower in ["wake", "hey mirror", "k"]:
-            print(">>> [Phím tắt] Giả lập sự kiện đánh thức 'Hey Mirror'...")
-            await backend.handle_wakeword_triggered(score=1.0)
-        elif cmd_lower == "p":
-            if backend.photo_mode_active:
-                print(">>> [Phím tắt] Bắt đầu đếm ngược 3s chụp ảnh webcam...")
-                await backend.start_photo_countdown(countdown=3)
+            if cmd_lower in ["q", "quit", "exit"]:
+                print("\n[🛑 Người dùng yêu cầu dừng] Đang đóng ứng dụng...")
+                stop_event.set()
+                break
+            elif cmd_lower == "0":
+                print(">>> [Phím tắt] Chuyển gương sang State 0 (Ngủ / Màn hình tắt đen)...")
+                await backend.set_sleep()
+            elif cmd_lower == "1":
+                print(">>> [Phím tắt] Chuyển gương sang State 1 (Thức / Màn hình bật sáng)...")
+                await backend.set_active()
+            elif cmd_lower in ["wake", "hey mirror", "k"]:
+                print(">>> [Phím tắt] Giả lập sự kiện đánh thức 'Hey Mirror'...")
+                await backend.handle_wakeword_triggered(score=1.0)
+            elif cmd_lower == "p":
+                if backend.photo_mode_active:
+                    print(">>> [Phím tắt] Bắt đầu đếm ngược 3s chụp ảnh webcam...")
+                    await backend.start_photo_countdown(countdown=3)
+                else:
+                    print(">>> [Phím tắt] Mở camera soi gương tạo dáng...")
+                    await backend.open_photo_preview()
+            elif cmd_lower in ["x", "cancel", "huy"]:
+                print(">>> [Phím tắt] Hủy chụp ảnh / đóng camera preview...")
+                await backend.cancel_photo_mode()
+            elif cmd_lower == "c":
+                print(">>> [Phím tắt] Chụp webcam và quét phân tích thị giác (Vision AI)...")
+                await backend.search_camera_vision()
+            elif cmd_lower == "m":
+                print(">>> [Phím tắt] Thử phát bài hát mẫu...")
+                await backend.handle_user_prompt("Bật bài Nơi này có anh")
+            elif cmd_lower == "w":
+                print(">>> [Phím tắt] Thử tìm ảnh con mèo...")
+                await backend.handle_user_prompt("Cho tôi xem ảnh con mèo")
+            elif cmd_lower == "h":
+                print(">>> [Phím tắt] Thử bật đèn phòng khách...")
+                await backend.handle_user_prompt("Bật đèn phòng khách")
+            elif cmd_lower == "stt":
+                stt_engine = get_stt_engine()
+                desc = get_stt_description(stt_engine)
+                print(f">>> [Trạng thái STT] {desc}")
             else:
-                print(">>> [Phím tắt] Mở camera soi gương tạo dáng...")
-                await backend.open_photo_preview()
-        elif cmd_lower in ["x", "cancel", "huy"]:
-            print(">>> [Phím tắt] Hủy chụp ảnh / đóng camera preview...")
-            await backend.cancel_photo_mode()
-        elif cmd_lower == "c":
-            print(">>> [Phím tắt] Chụp webcam và quét phân tích thị giác (Vision AI)...")
-            await backend.search_camera_vision()
-        elif cmd_lower == "m":
-            print(">>> [Phím tắt] Thử phát bài hát mẫu...")
-            await backend.handle_user_prompt("Bật bài Nơi này có anh")
-        elif cmd_lower == "w":
-            print(">>> [Phím tắt] Thử tìm ảnh con mèo...")
-            await backend.handle_user_prompt("Cho tôi xem ảnh con mèo")
-        elif cmd_lower == "h":
-            print(">>> [Phím tắt] Thử bật đèn phòng khách...")
-            await backend.handle_user_prompt("Bật đèn phòng khách")
-        elif cmd_lower == "stt":
-            stt_engine = get_stt_engine()
-            desc = get_stt_description(stt_engine)
-            print(f">>> [Trạng thái STT] {desc}")
-        else:
-            # Gõ câu tự nhiên -> chuyển vào pipeline Gemini NLU Router
-            await backend.handle_user_prompt(cmd)
+                # Gõ câu tự nhiên -> chuyển vào pipeline Gemini NLU Router
+                await backend.handle_user_prompt(cmd)
+    finally:
+        loop.remove_reader(sys.stdin.fileno())
 
 
 async def run_app(args):
@@ -267,79 +228,46 @@ async def run_app(args):
 
     # 1. Khởi tạo Backend Server (WebSocket 8085)
     backend = MirrorBackend(host=args.host, port=args.port)
-    await backend.start_server()
-
-    # 2. Kiểm tra phần cứng
-    mic_name, cam_info, cam_ready = detect_hardware(cam_index=args.cam_index, mic_index=args.mic_index)
-
-    # 3. Kiểm tra mô hình STT & Wakeword
-    stt_engine = get_stt_engine(provider=args.provider)
-    wakeword_engine = get_wakeword_detector()
-    wake_ready = bool(wakeword_engine and wakeword_engine.is_ready)
-    if wakeword_engine:
-        wakeword_engine.threshold = active_wake_thresh
-
-    # 4. In Dashboard Banner tổng quan
-    print_banner(
-        args.host, args.port, backend, stt_engine, wake_ready,
-        mic_name, cam_info, cam_ready, active_gain, active_wake_thresh, active_vad_thresh
-    )
-
-    # 5. Đặt trạng thái ban đầu của gương
-    initial_state = int(args.initial_state)
-    await backend.set_state(initial_state, text="Hệ thống đã khởi động", sub_state="idle")
-
-    # 6. Bật micro thu âm thật, Wakeword & STT thời gian thực
-    mic_started = backend.start_real_mic(
-        sensitivity=args.sensitivity,
-        enable_stt=args.enable_stt,
-        enable_wakeword=args.enable_wakeword,
-        enable_live_display=args.enable_live_display
-    )
-    if mic_started:
-        print(f"[🎤 Micro Sẵn Sàng] Đang phát sóng SiriWave & tự động lắng nghe từ khóa 'Hey Mirror' rảnh tay.")
-        print("\n[✦ SẴN SÀNG] Đang chờ bạn nói 'Hey Mirror'...\n")
-    else:
-        print("[⚠️ Micro Chưa Sẵn Sàng] Chưa mở được Microphone. Hãy kiểm tra kết nối mic USB.")
-
-    # 7. Xử lý tín hiệu tắt an toàn (Graceful Shutdown)
-    def handle_shutdown_signal(sig_name):
-        print(f"\n[🛑 Shutdown] Nhận tín hiệu {sig_name}. Đang đóng hệ thống an toàn...")
+    input_task = None
+    startup_complete = False
+    owner = asyncio.current_task()
+    def request_stop():
         stop_event.set()
-
+        if not startup_complete: owner.cancel()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
-            loop.add_signal_handler(sig, lambda s=sig.name: handle_shutdown_signal(s))
+            loop.add_signal_handler(sig, request_stop)
         except NotImplementedError:
             pass
-
-    # 8. Khởi chạy luồng đọc console song song
-    input_task = asyncio.create_task(console_input_loop(backend, stop_event))
-
-    # Chờ sự kiện dừng
     try:
+        await backend.start_server()
+        from backend.utils.execution import run_blocking
+        mic_name, cam_info, cam_ready = await run_blocking(
+            detect_hardware, cam_index=args.cam_index, mic_index=args.mic_index, key='hardware.probe', timeout=8)
+        stt_engine = await run_blocking(get_stt_engine, provider=args.provider, key='stt.init', timeout=30)
+        backend.stt_engine = stt_engine
+        wakeword_engine = await run_blocking(get_wakeword_detector, key='wake.init', timeout=30)
+        wake_ready = bool(wakeword_engine and wakeword_engine.is_ready)
+        if wakeword_engine: wakeword_engine.threshold = active_wake_thresh
+        print_banner(args.host, args.port, backend, stt_engine, wake_ready, mic_name, cam_info,
+                     cam_ready, active_gain, active_wake_thresh, active_vad_thresh)
+        await backend.set_state(int(args.initial_state), text='Hệ thống đã khởi động', sub_state='idle')
+        await run_blocking(backend.start_real_mic, sensitivity=args.sensitivity, enable_stt=args.enable_stt,
+                           enable_wakeword=args.enable_wakeword, enable_live_display=args.enable_live_display,
+                           key='mic.lifecycle', timeout=8)
+        backend.start_background_services()
+        input_task = asyncio.create_task(console_input_loop(backend, stop_event))
+        startup_complete = True
         await stop_event.wait()
-    except (asyncio.CancelledError, KeyboardInterrupt):
-        print("\n[🛑 Shutdown] Nhận ngắt bàn phím (Ctrl+C). Đang đóng ứng dụng...")
+    except asyncio.CancelledError:
+        if not stop_event.is_set(): raise
     finally:
-        input_task.cancel()
-
-        print("[...] Đang dừng micro...")
-        backend.stop_real_mic()
-
-        print("[...] Đang đóng máy chủ mạng...")
-        if hasattr(backend, "stop_server"):
-            await backend.stop_server()
-
-        print("[...] Đang giải phóng camera...")
-        if backend.camera:
-            backend.camera.release()
-
-        print("[...] Đang khôi phục màn hình bảo vệ...")
-        if backend.display:
-            backend.display.turn_on()
-
-        print("[✅ Hoàn tất] Backend Smart Mirror đã tắt an toàn.")
+        if input_task:
+            input_task.cancel()
+            await asyncio.gather(input_task, return_exceptions=True)
+        await backend.shutdown()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
 
 
 def main():
@@ -349,7 +277,7 @@ def main():
     default_provider = os.getenv("STT_PROVIDER", "auto")
 
     parser = argparse.ArgumentParser(description="Smart Mirror 2.0 Backend Master Appliance Runner")
-    parser.add_argument("--host", default=os.getenv("BACKEND_HOST", "0.0.0.0"), help="WebSocket Host (mặc định 0.0.0.0)")
+    parser.add_argument("--host", default=os.getenv("BACKEND_HOST", "127.0.0.1"), help="WebSocket Host (mặc định 127.0.0.1)")
     parser.add_argument("--port", type=int, default=int(os.getenv("BACKEND_PORT", "8085")), help="WebSocket Port (mặc định 8085)")
     parser.add_argument("--cam-index", type=int, default=int(os.getenv("CAMERA_INDEX", "0")), help="Camera device index (mặc định 0)")
     parser.add_argument("--mic-index", type=int, default=int(os.getenv("MIC_DEVICE_INDEX")) if os.getenv("MIC_DEVICE_INDEX") else None, help="Microphone device index (mặc định None - tự động chọn)")

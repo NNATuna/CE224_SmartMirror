@@ -5,6 +5,7 @@ ownership remain in mirror_server.py during this structural extraction.
 """
 
 import asyncio
+import time
 
 from backend.voice.audio_recorder import RealMicrophone
 
@@ -14,6 +15,9 @@ class MicrophoneControllerMixin:
 
     def start_real_mic(self, sensitivity: float = 12.0, enable_stt: bool = True, enable_wakeword: bool = True, enable_live_display: bool = True) -> bool:
         """Kích hoạt microphone thật: Rung sóng Siri theo âm lượng, Nhận diện 'Hey Mirror' (Wakeword) & STT tiếng Việt"""
+        self._mic_options = dict(sensitivity=sensitivity, enable_stt=enable_stt,
+                                 enable_wakeword=enable_wakeword, enable_live_display=enable_live_display)
+        if getattr(self, '_closing', False): return False
         if not RealMicrophone:
             print("[!] RealMicrophone chưa sẵn sàng. Hãy cài: python -m pip install sounddevice numpy onnxruntime")
             return False
@@ -28,15 +32,24 @@ class MicrophoneControllerMixin:
         def _on_speech(text: str, latency: float = 0.0):
             if self._loop and self._loop.is_running():
                 # Tự động đưa câu nói của người dùng vào Gemini NLU Router!
-                fut = asyncio.run_coroutine_threadsafe(self.handle_user_prompt(text, stt_latency=latency), self._loop)
-                fut.add_done_callback(lambda f: f.exception() and print(f"[❌ Lỗi NLU Router]: {f.exception()}"))
+                started = getattr(self, '_voice_trace_started', None)
+                endpoint = getattr(self, '_voice_trace_endpoint', None)
+                self._voice_trace_endpoint = None
+                self._voice_trace_started = None
+                fut = asyncio.run_coroutine_threadsafe(self.handle_user_prompt(text, stt_latency=latency,
+                                                       voice_started=started, voice_endpoint=endpoint), self._loop)
+                fut.add_done_callback(lambda f: not f.cancelled() and f.exception() and print(f"[❌ Lỗi NLU Router]: {f.exception()}"))
 
         def _on_wakeword(score: float):
             if self._loop and self._loop.is_running():
                 fut = asyncio.run_coroutine_threadsafe(self.handle_wakeword_triggered(score), self._loop)
-                fut.add_done_callback(lambda f: f.exception() and print(f"[❌ Lỗi Wakeword Event]: {f.exception()}"))
+                fut.add_done_callback(lambda f: not f.cancelled() and f.exception() and print(f"[❌ Lỗi Wakeword Event]: {f.exception()}"))
+
+        def _on_endpoint(timestamp):
+            self._voice_trace_endpoint = timestamp
 
         self.mic = RealMicrophone(
+            on_endpoint_callback=_on_endpoint,
             on_amplitude_callback=_on_amp,
             on_speech_detected_callback=_on_speech,
             on_wakeword_detected_callback=_on_wakeword,
@@ -47,8 +60,12 @@ class MicrophoneControllerMixin:
         )
         if self.tts:
             self.tts.set_mic(self.mic)
-            self.tts.set_amplitude_callback(_on_amp)
-        return self.mic.start()
+            # TTS keeps its speech-scoped bridge; microphone amplitude is independent.
+        started = self.mic.start()
+        if getattr(self, '_closing', False):
+            self.stop_real_mic()
+            return False
+        return started
 
     async def handle_wakeword_triggered(self, score: float = 1.0):
         """
@@ -65,12 +82,12 @@ class MicrophoneControllerMixin:
         """
         print(f"\n[🔥 WAKEWORD EVENT] Nhận diện thành công 'Hey Mirror'! (Khớp: {score*100:.1f}%)")
 
-        # Nếu trợ lý đang nói, lập tức cắt lời (Barge-in qua Wakeword)
-        if self.tts and getattr(self.tts, "is_speaking", False):
-            print("[⚡ BARGE-IN] Cắt lời trợ lý ngay khi nghe thấy 'Hey Mirror'!")
-            self.tts.stop()
-            self.current_sub_state = "idle"
-            await self.send_amplitude(0.0)
+        self._voice_trace_started = time.monotonic()
+        self._voice_trace_endpoint = None
+        # Wakeword cancels thinking/stream generation as well as playback.
+        self._cancel_current_request()
+        self.current_sub_state = "idle"
+        await self.send_amplitude(0.0)
 
         # Lập tức thông báo cho MagicMirror tạm dừng nhạc ngay mili-giây đầu tiên
         await self.broadcast({
@@ -79,21 +96,12 @@ class MicrophoneControllerMixin:
             "pause_music": True
         })
 
-        # Xóa sạch âm thanh từ khóa Hey Mirror và mở cổng lắng nghe câu lệnh
-        if self.mic:
-            if hasattr(self.mic, "start_listening"):
-                self.mic.start_listening(timeout_sec=10.0)
-            else:
-                self.mic.flush_speech_buffer(0.65)
-
         if self.current_state == 0:
             print("[🖥️ Display] Màn hình đang tắt (State 0) -> Đang bật màn hình và thức giấc (State 1)...")
-            if self.display:
-                self.display.turn_on()
             await self.set_state(1, text="Gương đã hoạt động", sub_state="idle")
-            await self.ai_listen("Chào bạn, tôi đang lắng nghe...")
+            await self.ai_listen("Chào bạn, tôi đang lắng nghe...", timeout_sec=10, preserve_audio=True)
         else:
-            await self.ai_listen("Tôi đang lắng nghe...")
+            await self.ai_listen("Tôi đang lắng nghe...", timeout_sec=10, preserve_audio=True)
 
     def stop_real_mic(self):
         """Dừng thu âm từ micro"""

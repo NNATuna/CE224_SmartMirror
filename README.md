@@ -1,5 +1,9 @@
 # ![MagicMirror²: The open source modular smart mirror platform.](.github/header.png)
 
+Tùy biến Smart Mirror: [hướng dẫn vận hành backend](deploy/README.md),
+[báo cáo sửa nhóm 5–7](reports/2026-11-18-security-operations-and-maintenance.md).
+
+
 <p style="text-align: center">
   <a href="https://choosealicense.com/licenses/mit">
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License">

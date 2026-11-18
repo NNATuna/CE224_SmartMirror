@@ -6,18 +6,105 @@ ownership remain in mirror_server.py during this structural extraction.
 
 import asyncio
 import re
+import queue
 import threading
 import time
 from typing import Any, Dict
 
-from backend.services.calendar_service import get_calendar_service
+from backend.controllers.request_session import RequestSession, current_request
+from backend.ai.intent_policy import validate_intent, safe_reply, is_negated
+from backend.utils.execution import Deadline, current_deadline, setting, WorkTimeout, ServiceBusy
+from contextvars import copy_context
 from backend.utils.text import _remove_vietnamese_accents
 
 
-class ConversationControllerMixin:
+from backend.controllers.action_dispatcher import ActionDispatcherMixin
+
+
+class ConversationControllerMixin(ActionDispatcherMixin):
     """User prompt routing and streamed stories."""
 
-    async def handle_user_prompt(self, user_text: str, stt_latency: float = 0.0) -> Dict[str, Any]:
+    def _trace(self, stage, error=None):
+        metrics = getattr(self, 'metrics', None)
+        request = current_request.get() or getattr(self, '_request', None)
+        if metrics and request: metrics.mark(request.request_id, stage, error)
+
+    async def handle_user_prompt(self, user_text: str, stt_latency: float = 0.0, voice_started=None, voice_endpoint=None) -> Dict[str, Any]:
+        story = re.search(r'\bke (?:chuyen|truyen|mot cau chuyen|cho toi|ve)\b', _remove_vietnamese_accents(user_text.lower())) and not is_negated(user_text)
+        timeout = setting('STORY_TIMEOUT', 180) if story else None
+        return await self._run_request(lambda: self._handle_user_prompt(user_text, stt_latency), timeout=timeout,
+                                       voice_started=voice_started, voice_endpoint=voice_endpoint)
+
+    async def _run_request(self, operation, timeout=None, voice_started=None, voice_endpoint=None):
+        # Own a child task so interruption never cancels the console/WS/mic caller.
+        self._cancel_current_request()
+        session = RequestSession()
+        session.deadline = Deadline(timeout or setting('REQUEST_TIMEOUT', 45), current_deadline.get())
+        self._request = session
+        if hasattr(self, 'metrics'):
+            self.metrics.mark(session.request_id, 'request_start')
+            if voice_started is not None:
+                self.metrics.mark(session.request_id, 'voice_start', timestamp=voice_started)
+                self.metrics.mark(session.request_id, 'stt_complete')
+                if voice_endpoint is not None:
+                    self.metrics.mark(session.request_id, 'endpoint', timestamp=voice_endpoint)
+
+        async def run():
+            token = current_request.set(session)
+            timing = current_deadline.set(session.deadline)
+            try:
+                return await operation()
+            finally:
+                current_deadline.reset(timing)
+                current_request.reset(token)
+
+        async def failure(reason):
+            if hasattr(self, 'metrics'): self.metrics.mark(session.request_id, 'request_failed', reason)
+            session.cancelled.set()
+            session.task.cancel()
+            if self._request is not session:
+                return {'action': 'CANCELLED', 'request_id': session.request_id}
+            self._cancel_current_request()
+            if self.photo_mode_active:
+                await self.cancel_photo_mode(speak=False)
+            self.current_sub_state = 'idle'
+            payload = {'action': 'REQUEST_FAILED', 'request_id': session.request_id, 'subState': 'idle',
+                       'reason': reason, 'response_text': 'Chưa thể xử lý yêu cầu lúc này. Bạn thử lại sau nhé.'}
+            await self.broadcast(payload)
+            return payload
+
+        session.task = asyncio.create_task(run())
+        session.task.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+        cancellation = asyncio.create_task(session.cancellation_signal.wait())
+        try:
+            done, _ = await asyncio.wait({session.task, cancellation}, timeout=session.deadline.remaining(),
+                                         return_when=asyncio.FIRST_COMPLETED)
+            if session.cancelled.is_set():
+                return {'action': 'CANCELLED', 'request_id': session.request_id}
+            if session.task in done:
+                return session.task.result()
+            return await failure('timeout')
+        except (WorkTimeout, ServiceBusy):
+            return await failure('timeout')
+        except asyncio.CancelledError:
+            if session.cancelled.is_set():
+                return {"action": "CANCELLED", "request_id": session.request_id}
+            session.cancelled.set()
+            session.task.cancel()
+            if self._request is session:
+                self._speech_id = None
+                if self.tts:
+                    self.tts.stop()
+            raise
+        except Exception as exc:
+            print(f'[Request] Failed: {type(exc).__name__}')
+            return await failure('service_error')
+        finally:
+            cancellation.cancel()
+            if hasattr(self, 'metrics'):
+                self.metrics.mark(session.request_id, 'request_cancelled' if session.cancelled.is_set() else 'routing_complete')
+
+    async def _handle_user_prompt(self, user_text: str, stt_latency: float = 0.0) -> Dict[str, Any]:
         """
         Tiếp nhận câu nói của người dùng, chuyển tới Gemini 3.8 Flash NLU Router
         để phân tích ý định và tự động kích hoạt Action tương ứng trên gương.
@@ -52,8 +139,6 @@ class ConversationControllerMixin:
             cleaned_text = re.sub(wakeword_pattern, '', user_text.strip(), flags=re.I).strip()
             print(f"[🔥 Wakeword STT] Nhận diện 'Hey Mirror' qua giọng nói. Lệnh kèm theo: '{cleaned_text}'")
             if self.current_state == 0:
-                if self.display:
-                    self.display.turn_on()
                 await self.set_state(1, text="Gương đã hoạt động", sub_state="idle")
 
             if not cleaned_text:
@@ -132,7 +217,7 @@ class ConversationControllerMixin:
             "thoi di", "im", "im di", "im lang", "tat tieng", "stop", "be quiet", "shut up",
             "huy", "huy chup", "tat camera", "dong camera", "thoat camera"
         }
-        if norm_clean in stop_cmds or (self.current_sub_state == "speaking" and any(norm_clean.startswith(sp) for sp in ["dung", "thoi", "im", "stop"])):
+        if norm_clean in stop_cmds:
             print(f"[⚡ BARGE-IN VOICE] Nhận khẩu lệnh cắt lời: '{user_text}'")
             await self.stop_speaking()
             return {"action": "STOP_SPEAKING", "response_text": "Đã dừng nói."}
@@ -147,7 +232,7 @@ class ConversationControllerMixin:
             "ke ve", "ke toi nghe", "ke em nghe"
         ]) and not any(k in norm_t for k in ["chuyen cuoi", "chuyen hai", "chuyen vui", "tieu lam"])
 
-        if is_story_intent and self.ai and self.ai.is_api_active():
+        if is_story_intent and not is_negated(user_text) and self.ai and self.ai.is_api_active():
             print(f"[⚡ Streaming Story Engine] Phát hiện yêu cầu kể chuyện: '{user_text}'. Khởi chạy End-to-End Stream...")
             return await self.stream_ai_story(user_text)
 
@@ -156,6 +241,13 @@ class ConversationControllerMixin:
         print(f"   🧠 [2/2: HYBRID NLU] Đang phân tích ý định (Fast-Path -> Groq LPU -> Gemini)...")
         t0 = time.perf_counter()
         result = await self.ai.process_user_input(user_text)
+        self._ensure_current_request()
+        validated = validate_intent(result, user_text)
+        if validated is None:
+            result = safe_reply('Kết quả phân tích yêu cầu không hợp lệ. Bạn nói lại giúp tôi nhé.')
+        else:
+            result.update(validated)
+        self._trace('nlu_complete')
         llm_latency = time.perf_counter() - t0
         tier_source = result.get("_tier", "Hybrid NLU")
 
@@ -182,173 +274,118 @@ class ConversationControllerMixin:
         if stt_latency > 0:
             print(f"  ⏱️ Độ trễ STT giải mã      : {stt_latency:.3f}s")
             print(f"  ⏱️ Độ trễ NLU xử lý        : {llm_latency:.3f}s ({tier_source})")
-            print(f"  ⚡ TỔNG THỜI GIAN TOÀN TRÌNH: {total_time:.3f}s")
+            print(f"  ⏱️ STT + NLU (chưa gồm thực thi/loa/UI): {total_time:.3f}s")
         else:
             print(f"  ⏱️ Độ trễ NLU xử lý        : {llm_latency:.3f}s ({tier_source})")
         print("═"*75 + "\n")
 
-        if action in ["NONE", "COUNTDOWN_HOLIDAY"]:
-            await self.ai_speak(resp_text)
-
-        elif action == "TAKE_PHOTO":
-            countdown = result.get("countdown", 3)
-            await self.take_photo(countdown=countdown)
-
-        elif action == "CANCEL_PHOTO":
-            await self.cancel_photo_mode()
-
-        elif action == "SEARCH":
-            target = (result.get("target") or "web_image").lower()
-            if target == "camera":
-                await self.search_camera_vision()
-            else:
-                raw_q = result.get("query") or user_text
-                # Loại bỏ các từ yêu cầu mở đầu để trích xuất từ khóa tìm kiếm sạch
-                clean_query = re.sub(r"^(cho tôi xem ảnh|cho xem ảnh|xem ảnh|tìm ảnh|tìm hình ảnh|tìm kiếm ảnh|hình ảnh|xem hình|tìm hình|cho xem)\s*(về)?\s*", "", raw_q, flags=re.I).strip()
-                if not clean_query:
-                    clean_query = raw_q
-                await self.search_web_image(
-                    query=clean_query,
-                    image_url=result.get("image_url"),
-                    caption=result.get("caption") or resp_text,
-                    entity_name=result.get("entity_name"),
-                    subtitle=result.get("scientific_name"),
-                    summary=result.get("summary"),
-                    facts=result.get("facts"),
-                    english_keyword=result.get("english_keyword"),
-                    response_text=resp_text
-                )
-
-        elif action == "PLAY_MEDIA":
-            title = result.get("title") or "Bài hát"
-            artist = result.get("artist") or "Ca sĩ"
-            state = str(result.get("state") or "playing").lower()
-            audio_url = result.get("audio_url", None)
-            await self.play_media(title=title, artist=artist, state=state, audio_url=audio_url, response_text=resp_text)
-
-        elif action == "SMART_HOME":
-            devices = result.get("devices", [
-                {"name": "Đèn phòng khách", "status": "ON"},
-                {"name": "Máy lạnh", "status": "24°C"}
-            ])
-            await self.update_smart_home(devices=devices, response_text=resp_text)
-
-        elif action == "SYSTEM":
-            state = result.get("state")
-            if state is not None:
-                await self.set_state(state, text=resp_text)
-            else:
-                await self.ai_speak(resp_text)
-
-        elif action == "SHOW_WEATHER":
-            city_query = result.get("query") or ""
-            weather_text = await self.generate_weather_response(user_text, city_query)
-            await self.ai_speak(weather_text)
-
-        elif action == "GET_TIME":
-            from datetime import datetime
-            now_str = datetime.now().strftime("%H:%M")
-            await self.ai_speak(f"Bây giờ là {now_str}.")
-
-        elif action == "GET_DATE":
-            from datetime import datetime
-            weekdays = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
-            now = datetime.now()
-            day_name = weekdays[now.weekday()]
-            date_str = now.strftime(f"{day_name}, ngày %d/%m/%Y")
-            await self.ai_speak(f"Hôm nay là {date_str}.")
-
-        elif action == "GET_CALENDAR":
-            query_str = user_text or result.get("query") or ""
-            loop = asyncio.get_running_loop()
-            if get_calendar_service:
-                cal_service = get_calendar_service()
-                payload = await loop.run_in_executor(None, cal_service.get_schedule_payload, query_str)
-            else:
-                payload = {
-                    "action": "GET_CALENDAR",
-                    "date_label": "Lịch trình",
-                    "events": [],
-                    "count": 0,
-                    "response_text": "Chưa kết nối được với dịch vụ lịch trình."
-                }
-            self.current_state = 1
-            self.current_sub_state = "speaking"
-            await self.broadcast(payload)
-            result["response_text"] = payload.get("response_text", "")
-            print(f"[-> Action GET_CALENDAR] Lịch: {payload.get('date_label')} ({payload.get('count')} sự kiện) - '{payload.get('response_text')}'")
-            if self.tts and result["response_text"]:
-                self.tts.speak(result["response_text"], wait=False, on_finish=self._create_tts_finish_callback())
-
+        await self.dispatch_action(result, user_text)
+        self._trace('action_complete')
         print("[✦ SẴN SÀNG] Đang chờ từ khóa 'Hey Mirror' tiếp theo...\n")
         return result
 
     async def stream_ai_story(self, prompt: str):
-        """
-        Kể chuyện & Hội thoại trực tuyến (Full End-to-End Streaming):
-        1. Bắn ngay STREAM_START mở bong bóng AI trên gương trong 0.05s.
-        2. Kích hoạt TTSService.start_streaming_speech() ở chế độ đón từng câu.
-        3. Nhận từng chunk từ Gemini Stream -> Bắn STREAM_CHUNK hiển thị chữ trực tiếp.
-        4. Tích lũy đủ câu -> feed_sentence() để loa bắt đầu kể chuyện ngay sau ~0.8s!
-        5. Khi hoàn tất -> finish_streaming() và bắn STREAM_FINISH.
-        """
+        """Bound producer/chunk/audio queues and keep every result session-scoped."""
+        if current_request.get() is None:
+            # Public entry point used by console/tests also receives ownership.
+            return await self._run_request(lambda: self.stream_ai_story(prompt), timeout=setting('STORY_TIMEOUT', 180))
+        request = current_request.get()
+        self._ensure_current_request()
         self.current_state = 1
         self.current_sub_state = "speaking"
-
+        request.presentation = {'kind': 'story', 'text': '', 'status': 'streaming'}
         await self.broadcast({"action": "STREAM_START"})
+        speech = await self._start_speech(streaming=True)
+        chunks = queue.Queue(maxsize=8)
+        stopped = threading.Event()
+        if not hasattr(self, "_story_slots"):
+            self._story_slots = threading.BoundedSemaphore(2)
 
-        if self.tts:
-            self.tts.start_streaming_speech(on_finish=self._create_tts_finish_callback())
+        def put(item):
+            while not stopped.is_set() and not request.cancelled.is_set():
+                try:
+                    chunks.put(item, timeout=0.05)
+                    return True
+                except queue.Full:
+                    pass
+            return False
 
-        loop = asyncio.get_running_loop()
+        def produce():
+            acquired = False
+            iterator = None
+            try:
+                while not stopped.is_set() and not request.cancelled.is_set():
+                    if self._story_slots.acquire(timeout=0.05):
+                        acquired = True
+                        break
+                if not acquired:
+                    return
+                iterator = iter(self.ai.stream_response(prompt))
+                while not stopped.is_set() and not request.cancelled.is_set():
+                    try:
+                        chunk = next(iterator)
+                    except StopIteration:
+                        break
+                    if not put(("chunk", chunk)):
+                        break
+            except Exception as exc:
+                put(("error", str(exc)))
+            finally:
+                if iterator is not None and hasattr(iterator, "close"):
+                    try:
+                        iterator.close()
+                    except Exception:
+                        pass
+                if acquired:
+                    self._story_slots.release()
+                put(("end", None))
+
+        producer_context = copy_context()
+        threading.Thread(target=lambda: producer_context.run(produce), daemon=True).start()
         sentence_buffer = ""
         full_text = ""
-        chunk_queue = asyncio.Queue()
-
-        def _producer():
-            try:
-                for ch in self.ai.stream_response(prompt):
-                    asyncio.run_coroutine_threadsafe(chunk_queue.put(ch), loop).result()
-            except Exception as ex:
-                print(f"[!] Lỗi stream generator: {ex}")
-            finally:
-                asyncio.run_coroutine_threadsafe(chunk_queue.put(None), loop)
-
-        threading.Thread(target=_producer, daemon=True).start()
-
+        failed = False
         try:
             while True:
-                chunk = await chunk_queue.get()
-                if chunk is None:
+                self._ensure_current_request()
+                try:
+                    kind, chunk = await asyncio.to_thread(chunks.get, True, 0.1)
+                except queue.Empty:
+                    continue
+                self._ensure_current_request()
+                if kind == "end":
                     break
-
+                if kind == "error":
+                    failed = True
+                    break
                 full_text += chunk
+                request.presentation['text'] = full_text[-32768:]
                 sentence_buffer += chunk
-
-                await self.broadcast({
-                    "action": "STREAM_CHUNK",
-                    "chunk": chunk
-                })
-
-                # Tách câu khi gặp dấu chấm câu và đủ độ dài (>= 15 ký tự)
-                match = re.search(r'([.!?;\n]+)\s*', sentence_buffer)
-                if match:
-                    end_idx = match.end()
-                    sentence = sentence_buffer[:end_idx].strip()
-                    sentence_buffer = sentence_buffer[end_idx:]
-                    if sentence and len(sentence) >= 6:
-                        if self.tts:
-                            self.tts.feed_sentence(sentence)
-
-            if sentence_buffer.strip():
-                if self.tts:
-                    self.tts.feed_sentence(sentence_buffer.strip())
-
-        except Exception as e:
-            print(f"[!] Lỗi trong quá trình stream truyện: {e}")
+                await self.broadcast({"action": "STREAM_CHUNK", "chunk": chunk})
+                while True:
+                    match = re.search(r'([.!?;\n]+)\s*', sentence_buffer)
+                    if not match:
+                        break
+                    sentence = sentence_buffer[:match.end()].strip()
+                    sentence_buffer = sentence_buffer[match.end():]
+                    if sentence and self.tts and speech is not None:
+                        await asyncio.to_thread(self.tts.feed_sentence, sentence, session=speech)
+            if sentence_buffer.strip() and self.tts and speech is not None:
+                await asyncio.to_thread(self.tts.feed_sentence, sentence_buffer.strip(), session=speech)
+        except asyncio.CancelledError:
+            if self.tts and speech is not None:
+                self.tts.stop(session=speech)
+            raise
+        except Exception as exc:
+            failed = True
+            print(f"[!] Lỗi stream truyện: {exc}")
         finally:
-            if self.tts:
-                self.tts.finish_streaming()
-            await self.broadcast({"action": "STREAM_FINISH"})
-            print(f"[-> Action STREAM_STORY] Đã stream xong câu chuyện ({len(full_text)} ký tự)\n")
-            return {"action": "NONE", "response_text": full_text}
+            stopped.set()
+        self._ensure_current_request()
+        if self.tts and speech is not None:
+            if failed:
+                speech.failed = True
+            self.tts.finish_streaming(session=speech)
+        request.presentation['status'] = 'error' if failed else 'finished'
+        await self.broadcast({"action": "STREAM_FINISH", "status": "error" if failed else "finished"})
+        return {"action": "NONE", "response_text": full_text}

@@ -1,16 +1,7 @@
-"""
-====================================================================
-       AUDIO RECORDER & REAL-TIME RMS VOLUME STREAMER
-====================================================================
-Quản lý Microphone và Luồng Âm Thanh Thời Gian Thực:
-1. Thu âm từ Microphone (16kHz, mono, float32/int16) qua sounddevice.
-2. Đo độ lớn biên độ hiệu dụng RMS thời gian thực và phát sóng SiriWave
-   vào WebSocket (:8085) mỗi ~45ms với dải giá trị [0.0 -> 1.0].
-3. Đệm khung âm thanh (Audio Buffer) phục vụ cho:
-   - Bộ nhận diện từ khóa Wakeword ("Hey mirror").
-   - Bộ cắt khoảng lặng Silero VAD.
-   - Bộ nhận dạng giọng nói tiếng Việt Zipformer-30M Local STT.
-====================================================================
+"""Bounded microphone capture worker, RMS VAD and wakeword based barge-in.
+
+At 1280 frames / 16 kHz, amplitude updates are at most 12.5 Hz. Direct speech
+recognition stays muted during TTS; say the wakeword first to interrupt.
 """
 
 from collections import deque
@@ -19,6 +10,7 @@ import os
 import shutil
 import sys
 import threading
+import queue
 import time
 from typing import Callable, Optional, List, Tuple
 import numpy as np
@@ -73,8 +65,9 @@ class AudioRecorder:
         voice_threshold: float = 0.025,
         silence_timeout: float = 0.60,
         min_speech_duration: float = 0.20,
-        max_speech_duration: float = 6.0,
-        enable_live_display: bool = True
+        max_speech_duration: float = 15.0,
+        enable_live_display: bool = True,
+        on_endpoint_callback=None
     ):
         """
         Args:
@@ -86,6 +79,7 @@ class AudioRecorder:
             sensitivity: Hệ số khuếch đại biên độ cho sóng SiriWave nhảy múa đẹp
             enable_stt: Bật/tắt tự động chuyển giọng nói thành văn bản
         """
+        self.on_endpoint_callback = on_endpoint_callback
         self.on_amplitude_callback = on_amplitude_callback
         self.on_speech_detected_callback = on_speech_detected_callback
         self.on_wakeword_detected_callback = on_wakeword_detected_callback
@@ -120,7 +114,7 @@ class AudioRecorder:
         env_sil = os.getenv("VAD_SILENCE_TIMEOUT")
         self.silence_timeout = float(env_sil) if env_sil is not None else silence_timeout
         self.min_speech_duration = min_speech_duration
-        self.max_speech_duration = max_speech_duration
+        self.max_speech_duration = float(os.getenv('MIC_MAX_SPEECH_SECONDS', str(max_speech_duration)))
 
         # Khuếch đại tiền xử lý phần mềm (Software Pre-amp Gain)
         env_gain = os.getenv("MIC_SOFTWARE_GAIN")
@@ -137,6 +131,12 @@ class AudioRecorder:
         self._last_emit_time = 0.0
         self._last_callback_time = time.time()
         self._lock = threading.RLock()
+        self._audio_queue = queue.Queue(maxsize=16)
+        self.dropped_frames = 0
+        self.driver_overflows = 0
+        self._audio_worker = None
+        self._generation = 0
+        self.listen_timeout = 7.0
 
         # VAD & Speech Buffer
         self.is_speaking = False
@@ -191,18 +191,22 @@ class AudioRecorder:
                 dtype="float32",
                 callback=self._audio_callback
             )
-            self.stream.start()
             self.is_running = True
+            self._generation += 1
+            self._audio_worker = threading.Thread(target=self._process_audio_queue, args=(self._generation,), daemon=True)
+            self._audio_worker.start()
+            self.stream.start()
             print(f"[🎤 AudioRecorder] Micro đã mở (SampleRate: {self.sample_rate}Hz, Device: {self.device_index or 'Default'})")
             return True
         except Exception as e:
             print(f"[⚠️ AudioRecorder] Chưa mở được Microphone ({e}). Khi cắm Micro vào Pi/máy tính, hệ thống sẽ tự động hoạt động.")
-            self.is_running = False
+            self.stop()
             return False
 
     def stop(self):
         """Dừng luồng thu âm"""
         self.is_running = False
+        self._generation += 1
         if self.stream is not None:
             try:
                 self.stream.stop()
@@ -210,9 +214,14 @@ class AudioRecorder:
             except Exception:
                 pass
             self.stream = None
+        worker = self._audio_worker
+        if worker and worker is not threading.current_thread(): worker.join(timeout=1)
+        while not self._audio_queue.empty():
+            try: self._audio_queue.get_nowait()
+            except queue.Empty: break
         print("[🎤 AudioRecorder] Đã dừng thu âm micro.")
 
-    def flush_speech_buffer(self, ignore_duration: float = 0.65):
+    def flush_speech_buffer(self, ignore_duration: float = 0.0):
         """Xóa sạch bộ đệm âm thanh VAD để bỏ qua âm thanh từ khóa đánh thức 'Hey Mirror'"""
         with self._lock:
             self.is_speaking = False
@@ -225,6 +234,10 @@ class AudioRecorder:
     def start_listening(self, timeout_sec: float = 7.0):
         """Kích hoạt trạng thái lắng nghe câu lệnh (từ Wakeword, Console hoặc UI)"""
         with self._lock:
+            if self.is_listening_for_command and time.time() - self.listen_start_time < 0.5:
+                self.listen_timeout = timeout_sec
+                return
+            self.listen_timeout = max(0.5, float(timeout_sec))
             self.is_listening_for_command = True
             self.listen_start_time = time.time()
             self.is_speaking = False
@@ -232,7 +245,7 @@ class AudioRecorder:
             self.preroll_buffer.clear()
             self.silence_start_time = None
             self.speech_start_time = None
-            self._wake_ignore_until = time.time() + 0.65
+            self._wake_ignore_until = time.time() + float(os.getenv('MIC_WAKE_GUARD_SECONDS', '0'))
 
     def start_photo_mode(self, timeout_sec: float = 60.0):
         """Kích hoạt trạng thái lắng nghe liên tục phục vụ cho Chế độ Chụp ảnh / Tạo dáng"""
@@ -309,7 +322,7 @@ class AudioRecorder:
                     tag = "CHỤP ẢNH" if self.is_continuous_listening else "CÂU LỆNH"
                     line = f"🎙️ [ĐANG NÓI - {tag}] Mic:[{vu_bar}] RMS:{rms:.3f}"
             else:
-                max_t = self.continuous_timeout if self.is_continuous_listening else 7.0
+                max_t = self.continuous_timeout if self.is_continuous_listening else self.listen_timeout
                 remain = max(0.0, max_t - (now - self.listen_start_time))
                 if self.is_continuous_listening:
                     line = f"📸 [CHỜ LỆNH {remain:2.0f}s] Nói 'Chụp' / 'Hủy' | Mic:[{vu_bar}]"
@@ -324,13 +337,33 @@ class AudioRecorder:
         sys.stdout.flush()
 
     def _audio_callback(self, indata, frames, time_info, status):
-        """Callback nhận luồng âm thanh theo thời gian thực từ driver âm thanh"""
-        if not self.is_running:
-            return
+        """Driver callback copies only; inference and logging belong to a bounded worker."""
+        if not self.is_running: return
+        if status: self.driver_overflows += 1
+        self._last_callback_time = time.time()
+        try:
+            self._audio_queue.put_nowait((indata.copy(), self._last_callback_time))
+        except queue.Full:
+            self.dropped_frames += frames
 
-        now = time.time()
-        self._last_callback_time = now
+    def _process_audio_queue(self, generation):
+        while self.is_running and generation == self._generation:
+            try:
+                indata, captured_at = self._audio_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            # Discard stale backlog instead of recognizing an old wakeword.
+            if time.time() - captured_at > 0.5:
+                self.dropped_frames += len(indata)
+                with self._lock:
+                    self.speech_buffer.clear()
+                    self.preroll_buffer.clear()
+                    self.is_speaking = False
+                continue
+            if generation == self._generation: self._process_audio(indata, captured_at)
 
+    def _process_audio(self, indata, now):
+        if not self.is_running: return
         try:
             # 1. Thu nhận tín hiệu thô từ microphone
             audio_chunk = indata[:, 0].copy()
@@ -424,7 +457,8 @@ class AudioRecorder:
 
             # 4. Xử lý VAD & Đệm câu nói để nhận dạng tiếng Việt
             if self.enable_stt and not self._is_transcribing:
-                self._process_vad(audio_chunk, float(rms), now)
+                with self._lock:
+                    if self.is_running: self._process_vad(audio_chunk, float(rms), now)
 
         except Exception as e:
             pass
@@ -455,9 +489,8 @@ class AudioRecorder:
                 self.speech_start_time = now
                 self.silence_start_time = None
                 self.speech_buffer = list(self.preroll_buffer)
-                self.speech_buffer.append(chunk.copy())
             else:
-                timeout_limit = self.continuous_timeout if self.is_continuous_listening else 7.0
+                timeout_limit = self.continuous_timeout if self.is_continuous_listening else self.listen_timeout
                 # Nếu sau timeout_limit không nói gì -> Tự động khóa lại chờ 'Hey Mirror' tiếp theo
                 if (now - self.listen_start_time) >= timeout_limit:
                     if self.is_continuous_listening:
@@ -532,13 +565,16 @@ class AudioRecorder:
 
     def _trigger_stt(self, chunks: List[np.ndarray]):
         """Kích hoạt giải mã nhận dạng giọng nói trong luồng phụ (không làm nghẽn mic)"""
-        if not chunks or self._is_transcribing:
+        if not chunks or self._is_transcribing or not self.is_running:
             return
 
         self._is_transcribing = True
+        if self.on_endpoint_callback: self.on_endpoint_callback(time.monotonic())
+        generation = self._generation
 
         def worker():
             try:
+                if generation != self._generation or not self.is_running: return
                 full_audio = np.concatenate(chunks, axis=0)
                 dur = len(full_audio) / self.sample_rate
                 stt_engine = get_stt_engine()
@@ -555,6 +591,7 @@ class AudioRecorder:
                         if text:
                             sys.stdout.write("\r\033[K")
                             print(f"   ✅ [STT Hoàn thành trong {latency:.3f}s]: \"{text.upper()}\"")
+                            if generation != self._generation or not self.is_running: return
                             if self.on_speech_detected_callback:
                                 try:
                                     self.on_speech_detected_callback(text, latency)

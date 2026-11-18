@@ -23,6 +23,10 @@
 Module.register("MMM-StateControl", {
     defaults: {
         websocketUrl: "ws://localhost:8085",
+        backendToken: "",
+        performanceMode: false,
+        waveMaxFps: 30,
+        mediaHttpUrl: null, // Optional public HTTP base for the music proxy.
         animationSpeed: 400,
         enableChime: true,
         enableTypewriter: true,
@@ -54,6 +58,11 @@ Module.register("MMM-StateControl", {
     _isPhotoModeWaiting: false,
     _countdownInterval: null,
     _autoHideTimer: null,
+    _ttsSpeaking: false,
+    _activeSpeechId: null,
+    _awaitingStop: false,
+    _photoSessionId: null,
+    _photoState: null,
 
     getHeader: function () {
         return "";
@@ -101,7 +110,9 @@ Module.register("MMM-StateControl", {
         this.knowledgeCard = new KnowledgeCard();
         this.visionPopup = new VisionPopup();
         this.photoPreview = new PhotoPreview();
-        this.mediaPlayer = new MediaPlayerWidget(this.config);
+        this.mediaPlayer = new MediaPlayerWidget({ ...this.config,
+            onPlayback: (data) => { if (this.socketClient) this.socketClient.send(data); }
+        });
         this.smartHome = new SmartHomeWidget();
         this.scheduleWidget = new ScheduleWidget();
         this.stateMgr = new StateManager(this, {
@@ -134,8 +145,8 @@ Module.register("MMM-StateControl", {
         // Khởi tạo Siri Wave Canvas ở bottom bar
         const waveHolder = document.getElementById("nlu-bottom-wave-holder");
         if (waveHolder && typeof BottomBarSiriWave !== "undefined") {
-            this.bottomWave = new BottomBarSiriWave(waveHolder, { width: 380, height: 55 });
-            this.bottomWave.start();
+            this.bottomWave = new BottomBarSiriWave(waveHolder, { width: 380, height: 55, maxFps: this.config.waveMaxFps });
+
         }
 
         // Binds StateManager và kích hoạt trạng thái mặc định: State 0 (Sleep)
@@ -150,10 +161,39 @@ Module.register("MMM-StateControl", {
         // Khởi tạo WebSocket kết nối Backend
         const self = this;
         this.socketClient = new SocketClient(this.config.websocketUrl, {
-            onAmplitude: (val) => self.handleAmplitude(val),
+            token: this.config.backendToken || "",
+            onAmplitude: (val, data) => {
+                if (self._awaitingStop) return;
+                if (data.speech_id && data.speech_id !== self._activeSpeechId) return;
+                self.handleAmplitude(val);
+            },
             onAction: (data) => self.handleNluAction(data),
-            onState: (stateNum, text, subState) => {
-                self.stateMgr.setSystemState(stateNum, text, subState, (targetState) => {
+            onRequest: () => {
+                self.clearAutoHideTimer();
+                self._ttsSpeaking = false;
+                self._activeSpeechId = null;
+                self._awaitingStop = false;
+            },
+            onClose: () => {
+                self.clearAutoHideTimer();
+                self.cancelPhotoMode();
+                self._photoSessionId = null;
+            },
+            onState: (stateNum, text, subState, data) => {
+                if (data.smart_home) self.smartHome.update(data.smart_home);
+                if (data.media) self.mediaPlayer.restoreSnapshot(data.media);
+                if (data.photo) {
+                    self._photoSessionId = data.photo.photo_session_id;
+                    self._photoState = data.photo.photo_state;
+                    if (data.photo.result) {
+                        const photo = data.photo.result;
+                        self.photoPreview.showCaptured(photo.image_url, photo.filename, photo.photo_url, photo.qr_url);
+                    }
+                }
+                if (data.speech_id !== undefined) self._activeSpeechId = data.speech_id;
+                if (subState) self._ttsSpeaking = subState === "speaking";
+                if (data.job && data.job.presentation) self.chatBubble.restoreSnapshot(data.job.presentation);
+                self.stateMgr.setSystemState(stateNum === null ? self.stateMgr.currentState : stateNum, text, subState, (targetState) => {
                     if (targetState === 0) {
                         self.hideAllPopups();
                         self.mediaPlayer.stop();
@@ -167,7 +207,7 @@ Module.register("MMM-StateControl", {
         // Thiết lập sự kiện tương tác cắt lời trợ lý (UI & Keyboard Barge-in)
         if (this.chatBubble && this.chatBubble.bubbleEl) {
             this.chatBubble.bubbleEl.addEventListener("click", () => {
-                if (self.stateMgr.currentSubState === "speaking") {
+                if (["thinking", "speaking"].includes(self.stateMgr.currentSubState)) {
                     self.triggerBargeIn();
                 }
             });
@@ -176,7 +216,7 @@ Module.register("MMM-StateControl", {
         const bottomBarEl = document.getElementById("nlu-bottom-bar-zone");
         if (bottomBarEl) {
             bottomBarEl.addEventListener("click", () => {
-                if (self.stateMgr.currentSubState === "speaking") {
+                if (["thinking", "speaking"].includes(self.stateMgr.currentSubState)) {
                     self.triggerBargeIn();
                 }
             });
@@ -184,7 +224,7 @@ Module.register("MMM-StateControl", {
 
         window.addEventListener("keydown", (e) => {
             if (["Escape", "KeyS", "KeyX"].includes(e.code) || e.key === "Escape" || e.key === "s" || e.key === "x") {
-                if (self.stateMgr.currentSubState === "speaking") {
+                if (["thinking", "speaking"].includes(self.stateMgr.currentSubState)) {
                     self.triggerBargeIn();
                 }
             }
@@ -193,6 +233,10 @@ Module.register("MMM-StateControl", {
 
     triggerBargeIn: function () {
         Log.info("[MMM-StateControl] Kích hoạt cắt lời trợ lý (Barge-in / Stop Speaking)...");
+        this._awaitingStop = true;
+        this._ttsSpeaking = false;
+        this._activeSpeechId = null;
+        this.clearAutoHideTimer();
         if (this.socketClient) {
             this.socketClient.send({ action: "STOP_SPEAKING" });
         }
@@ -200,9 +244,6 @@ Module.register("MMM-StateControl", {
         this.stateMgr.updateAssistantStatus("idle");
         if (this.bottomWave) {
             this.bottomWave.setAmplitude(0.0);
-        }
-        if (this.mediaPlayer) {
-            this.mediaPlayer.resumeAfterVoice();
         }
     },
 
@@ -232,8 +273,61 @@ Module.register("MMM-StateControl", {
      */
     handleNluAction: function (data) {
         const action = (data.action || "").toUpperCase();
+        if (action === 'REQUEST_FAILED') {
+            this._ttsSpeaking = false;
+            this._activeSpeechId = null;
+            this._awaitingStop = false;
+            this.clearAutoHideTimer();
+            this.hideAllPopups();
+            this.chatBubble.show(data.response_text || 'Chưa thể xử lý yêu cầu.');
+            this.stateMgr.updateAssistantStatus('idle');
+            if (this.mediaPlayer) this.mediaPlayer.resumeAfterVoice();
+            return;
+        }
+        if (action === "OPEN_PHOTO_PREVIEW") {
+            this._photoSessionId = data.photo_session_id;
+            this._photoState = "opening";
+            if (data.owner_client_id && data.owner_client_id !== this.socketClient.clientId) return;
+        }
+        if (["START_PHOTO_COUNTDOWN", "PHOTO_STATE", "PHOTO_CAPTURED", "PHOTO_FAILED", "CANCEL_PHOTO"].includes(action)
+            && data.photo_session_id && data.photo_session_id !== this._photoSessionId) return;
+        if (action === "START_PHOTO_COUNTDOWN" && data.owner_client_id !== this.socketClient.clientId) return;
+        if (action === "PHOTO_STATE") {
+            this._photoState = data.photo_state;
+            return;
+        }
+        if (action === "PHOTO_FAILED") {
+            this.cancelPhotoMode();
+            this._photoState = "failed";
+            this.chatBubble.show(data.response_text || "Không lưu được ảnh.");
+            this.startAutoHideTimer(8000);
+            return;
+        }
+        if (this._awaitingStop && !["STOP_SPEAKING", "INTERRUPT"].includes(action)) return;
+
+        if (action === "TTS_STARTED") {
+            this._ttsSpeaking = true;
+            this._activeSpeechId = data.speech_id;
+            if (this.stateMgr.currentState !== 1) this.stateMgr.setSystemState(1);
+            this.stateMgr.updateAssistantStatus("speaking");
+            if (this.mediaPlayer) this.mediaPlayer.pauseForVoice();
+            return;
+        }
+        if (action === "TTS_FINISHED" || action === "TTS_ERROR") {
+            if (data.speech_id !== this._activeSpeechId) return;
+            this._ttsSpeaking = false;
+            this._activeSpeechId = null;
+            this.stateMgr.updateAssistantStatus(data.subState || "idle");
+            if (this.bottomWave) this.bottomWave.setAmplitude(0);
+            if (this.mediaPlayer) this.mediaPlayer.resumeAfterVoice();
+            return;
+        }
 
         if (action === "STOP_SPEAKING" || action === "INTERRUPT") {
+            this._awaitingStop = false;
+            this._ttsSpeaking = false;
+            this._activeSpeechId = null;
+            this.clearAutoHideTimer();
             this.hideAllPopups();
             this.stateMgr.updateAssistantStatus("idle");
             if (this.bottomWave) {
@@ -248,11 +342,11 @@ Module.register("MMM-StateControl", {
         if (action === "STREAM_START") {
             this.hideAllPopups();
             this.chatBubble.startStream();
-            this.stateMgr.updateAssistantStatus("speaking");
+            this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
             return;
         } else if (action === "STREAM_CHUNK") {
             this.chatBubble.appendStreamChunk(data.chunk || data.text || "");
-            this.stateMgr.updateAssistantStatus("speaking");
+            this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
             return;
         } else if (action === "STREAM_FINISH") {
             this.chatBubble.finishStream();
@@ -270,12 +364,12 @@ Module.register("MMM-StateControl", {
             const text = data.response_text || data.text || "Tôi có thể giúp gì cho bạn?";
             // Khi camera đang mở chờ tạo dáng hoặc đang đếm ngược: hiển thị vào status bar, KHÔNG tắt camera!
             if (this.cameraMgr.isActive || this._isPhotoModeWaiting || this._countdownInterval) {
-                this.stateMgr.updateAssistantStatus("speaking", text);
+                this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle", text);
                 return;
             }
             this.hideAllPopups();
             this.chatBubble.show(text);
-            this.stateMgr.updateAssistantStatus("speaking");
+            this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
 
             // Câu thoại ngắn (< 50 ký tự) như xác nhận đơn giản: 4.5s là vừa đủ; câu dài mới giữ 8s
             const delay = (text.length < 50) ? 4500 : (this.config.autoHideDelay || 8000);
@@ -285,8 +379,12 @@ Module.register("MMM-StateControl", {
             const target = (data.target || "web_image").toLowerCase();
             if (target === "web_image" || target === "image") {
                 this.hideAllPopups();
-                this.knowledgeCard.show(data);
-                this.stateMgr.updateAssistantStatus("speaking");
+                if (data.status === "unavailable") {
+                    this.chatBubble.show(data.response_text || "Không tìm thấy ảnh phù hợp.");
+                } else {
+                    this.knowledgeCard.show(data);
+                }
+                this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
                 this.startAutoHideTimer(16000);
             } else if (target === "camera" || target === "vision" || target === "object") {
                 this.startVisionScanSequence(data);
@@ -295,7 +393,7 @@ Module.register("MMM-StateControl", {
         } else if (action === "VISION_RESULT") {
             this.hideAllPopups();
             this.visionPopup.show(data);
-            this.stateMgr.updateAssistantStatus("idle", "👁️ Đã nhận diện vật thể");
+            this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle", "👁️ Đã nhận diện vật thể");
             this.startAutoHideTimer(11000);
 
         } else if (action === "OPEN_PHOTO_PREVIEW") {
@@ -317,15 +415,16 @@ Module.register("MMM-StateControl", {
             }
 
         } else if (action === "PHOTO_CAPTURED") {
-            this.photoPreview.showCaptured(data.image_url, data.filename, data.photo_url || data.raw_photo_url);
-            this.stateMgr.updateAssistantStatus("idle", "Đã lưu ảnh vào: screen_shot/" + (data.filename || ""));
+            this._photoState = "completed";
+            this.photoPreview.showCaptured(data.image_url, data.filename, data.photo_url || data.raw_photo_url, data.qr_url);
+            this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle", "Ảnh đã được lưu.");
             this.startAutoHideTimer(14000);
 
         } else if (action === "PLAY_MEDIA") {
             this.mediaPlayer.update(data);
             if (data.response_text) {
                 this.chatBubble.show(data.response_text);
-                this.stateMgr.updateAssistantStatus("speaking");
+                this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
                 // Câu lệnh điều khiển nhạc đơn giản: Ẩn bong bóng nhanh sau 4 giây
                 this.startAutoHideTimer(4000);
             }
@@ -334,7 +433,7 @@ Module.register("MMM-StateControl", {
             this.smartHome.update(data);
             if (data.response_text) {
                 this.chatBubble.show(data.response_text);
-                this.stateMgr.updateAssistantStatus("speaking");
+                this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
                 // Câu lệnh điều khiển nhà thông minh đơn giản: Ẩn bong bóng nhanh sau 4 giây
                 this.startAutoHideTimer(4000);
             }
@@ -344,14 +443,18 @@ Module.register("MMM-StateControl", {
             this.scheduleWidget.update(data);
             if (data.response_text) {
                 this.chatBubble.show(data.response_text);
-                this.stateMgr.updateAssistantStatus("speaking");
+                this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
                 this.startAutoHideTimer(14000);
             }
 
         } else if (action === "WAKEWORD_TRIGGERED") {
+            this._ttsSpeaking = false;
+            this._activeSpeechId = null;
+            this.clearAutoHideTimer();
             if (this.mediaPlayer) this.mediaPlayer.pauseForVoice();
 
         } else if (action === "LISTEN" || action === "LISTENING") {
+            this.clearAutoHideTimer();
             if (!this.cameraMgr.isActive && !this._isPhotoModeWaiting && !this._countdownInterval) {
                 this.hideAllPopups();
             }
@@ -360,6 +463,7 @@ Module.register("MMM-StateControl", {
             this.audioSynth.playWakeChime();
 
         } else if (action === "THINK" || action === "THINKING") {
+            this.clearAutoHideTimer();
             if (this.mediaPlayer) this.mediaPlayer.pauseForVoice();
             this.stateMgr.updateAssistantStatus("thinking", data.text || "Đang xử lý câu hỏi...");
 
@@ -367,8 +471,8 @@ Module.register("MMM-StateControl", {
             if (!this.cameraMgr.isActive && !this._isPhotoModeWaiting && !this._countdownInterval) {
                 this.hideAllPopups();
             }
-            if (this.mediaPlayer) this.mediaPlayer.resumeAfterVoice();
-            this.stateMgr.updateAssistantStatus("idle");
+            if (!this._ttsSpeaking && this.mediaPlayer) this.mediaPlayer.resumeAfterVoice();
+            this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle");
 
         } else if (action === "SYSTEM") {
             if (data.state !== undefined) {
@@ -379,9 +483,7 @@ Module.register("MMM-StateControl", {
                     }
                 });
             }
-            if (data.volume !== undefined) {
-                this.handleAmplitude(Number(data.volume));
-            }
+
         }
     },
 
@@ -393,20 +495,22 @@ Module.register("MMM-StateControl", {
         this.clearAutoHideTimer();
         this.hideAllPopups(true);
 
+        const photoId = this._photoSessionId;
         const cameraStarted = await this.cameraMgr.startPreview("photo");
-        if (!cameraStarted) {
-            Log.error("[MMM-StateControl] Không thể mở webcam cho preview chụp ảnh.");
-            return;
-        }
+        if (this._awaitingStop || !photoId || photoId !== this._photoSessionId || ["cancelled", "failed"].includes(this._photoState)) return;
+        this.socketClient.send({ action: "PHOTO_PREVIEW_READY", photo_session_id: photoId, success: cameraStarted });
 
         this._isPhotoModeWaiting = true;
-        this.cameraMgr.setPosingHintVisible(true);
+        this.cameraMgr.setPosingHintVisible(cameraStarted);
 
         const textMsg = (data && (data.text || data.response_text)) || "Đang chờ tạo dáng... Nói 'Chụp ảnh' để chụp, hoặc 'Hủy' để thoát";
-        this.stateMgr.updateAssistantStatus("listening", textMsg);
+        this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "listening", textMsg);
     },
 
     startPhotoCountdownSequence: function (countdownSeconds) {
+        const requestId = this.socketClient.activeRequestId;
+        const photoId = this._photoSessionId;
+        this._photoState = "counting_down";
         this.clearAutoHideTimer();
         this._isPhotoModeWaiting = false;
 
@@ -420,6 +524,11 @@ Module.register("MMM-StateControl", {
         }
 
         this._countdownInterval = setInterval(() => {
+            if (this._awaitingStop || photoId !== this._photoSessionId || ["cancelled", "failed"].includes(this._photoState)) {
+                clearInterval(this._countdownInterval);
+                this._countdownInterval = null;
+                return;
+            }
             currentCount--;
             if (currentCount > 0) {
                 this.cameraMgr.showCountdown(currentCount);
@@ -433,6 +542,8 @@ Module.register("MMM-StateControl", {
                 this.audioSynth.playShutterSound();
                 this.cameraMgr.triggerFlash();
 
+                this._photoState = "capturing";
+                this.socketClient.send({ action: "PHOTO_CAPTURE_STARTED", photo_session_id: photoId, request_id: requestId });
                 // Chụp frame trực tiếp từ camera live preview
                 const capturedDataUrl = this.cameraMgr.captureFrame();
 
@@ -443,17 +554,19 @@ Module.register("MMM-StateControl", {
                     // Gửi ảnh chụp lên backend Python để lưu vào thư mục screen_shot/
                     this.socketClient.send({
                         action: "CLIENT_PHOTO_CAPTURED",
+                        request_id: requestId,
+                        photo_session_id: photoId,
                         data_url: capturedDataUrl
                     });
 
-                    // Hiển thị ngay ảnh vừa chụp ở MIDDLE_CENTER
-                    this.photoPreview.showCaptured(capturedDataUrl);
-                    this.stateMgr.updateAssistantStatus("idle", "📸 Đã chụp ảnh thành công!");
-                    this.startAutoHideTimer(14000);
+                    this._photoState = "saving";
+                    this.stateMgr.updateAssistantStatus("thinking", "📸 Đang lưu ảnh...");
                 } else {
                     // Fallback sang camera cảm biến OpenCV trên backend Python
                     this.socketClient.send({
-                        action: "TRIGGER_BACKEND_CAPTURE"
+                        action: "TRIGGER_BACKEND_CAPTURE",
+                        photo_session_id: photoId,
+                        request_id: requestId
                     });
                     this.stateMgr.updateAssistantStatus("thinking", "📸 Đang chụp ảnh qua camera cảm biến...");
                 }
@@ -462,6 +575,7 @@ Module.register("MMM-StateControl", {
     },
 
     cancelPhotoMode: function () {
+        this._photoState = "cancelled";
         this.clearAutoHideTimer();
         this._isPhotoModeWaiting = false;
         if (this._countdownInterval) {
@@ -473,9 +587,11 @@ Module.register("MMM-StateControl", {
     },
 
     startVisionScanSequence: async function (data) {
+        const requestId = data.request_id || this.socketClient.activeRequestId;
         this.hideAllPopups();
 
         const cameraStarted = await this.cameraMgr.startPreview("vision");
+        if (this._awaitingStop || requestId !== this.socketClient.activeRequestId) return;
         this.stateMgr.updateAssistantStatus("thinking", "👁️ Đưa đồ vật vào trước gương (chụp sau 3s)...");
 
         const reticleLabel = document.querySelector(".reticle-label");
@@ -485,6 +601,7 @@ Module.register("MMM-StateControl", {
 
         // Bước trung gian sau 1.8s: Cảnh báo người dùng giữ yên để radar quét
         this._visionStepTimer = setTimeout(() => {
+            if (this._awaitingStop || requestId !== this.socketClient.activeRequestId) return;
             this.stateMgr.updateAssistantStatus("thinking", "👁️ Giữ yên đồ vật... AI đang khóa mục tiêu...");
             if (reticleLabel) {
                 reticleLabel.textContent = "GIỮ YÊN VẬT THỂ ĐỂ AI QUÉT...";
@@ -493,6 +610,7 @@ Module.register("MMM-StateControl", {
 
         // Chờ 3.5 giây để người dùng kịp đưa đồ vật vào đúng khung ngắm camera trước khi chụp
         this._visionTimeout = setTimeout(() => {
+            if (this._awaitingStop || requestId !== this.socketClient.activeRequestId) return;
             if (this._visionStepTimer) {
                 clearTimeout(this._visionStepTimer);
                 this._visionStepTimer = null;
@@ -514,12 +632,14 @@ Module.register("MMM-StateControl", {
                 // Gửi frame lên backend Python để phân tích qua Gemini Vision
                 this.socketClient.send({
                     action: "CLIENT_VISION_FRAME",
+                    request_id: requestId,
                     data_url: capturedDataUrl
                 });
             } else {
                 Log.warn("[MMM-StateControl] Không thể lấy frame từ camera live feed, chuyển sang OpenCV backend.");
                 this.socketClient.send({
-                    action: "TRIGGER_BACKEND_VISION"
+                    action: "TRIGGER_BACKEND_VISION",
+                    request_id: requestId
                 });
             }
         }, 3500);
@@ -564,11 +684,8 @@ Module.register("MMM-StateControl", {
             if (this.cameraMgr.isActive || this._isPhotoModeWaiting || this._countdownInterval) {
                 return;
             }
+            // Popup lifetime is independent of microphone/audio/music state.
             this.hideAllPopups();
-            this.stateMgr.updateAssistantStatus("idle");
-            if (this.mediaPlayer) {
-                this.mediaPlayer.resumeAfterVoice();
-            }
         }, delay);
     },
 
@@ -590,7 +707,7 @@ Module.register("MMM-StateControl", {
 
         const wrapper = document.createElement("div");
         wrapper.id = "nlu-mirror-container";
-        wrapper.className = "nlu-mirror-container";
+        wrapper.className = "nlu-mirror-container" + (this.config.performanceMode ? " performance-mode" : "");
 
         // Flash máy ảnh
         wrapper.appendChild(this.cameraMgr.createFlashDom());

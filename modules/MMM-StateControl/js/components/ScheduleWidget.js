@@ -50,17 +50,19 @@ class ScheduleWidget {
 
         // 1. Cập nhật tiêu đề ngày (ví dụ: "Hôm nay • Thứ năm (08/10)")
         if (this.titleEl) {
-            this.titleEl.textContent = data.date_label || "Lịch trình";
+            this.titleEl.textContent = (data.date_label || "Lịch trình")
+                + (data.status === "stale" ? " • Dữ liệu đã lưu, chưa cập nhật" : "");
         }
 
         // 2. Cập nhật danh sách sự kiện / môn học
-        const events = Array.isArray(data.events) ? data.events : [];
+        const unavailable = ["unavailable", "invalid_date"].includes(data.status);
+        const events = !unavailable && Array.isArray(data.events) ? data.events : [];
         if (this.listContainer) {
             this.listContainer.innerHTML = "";
 
             if (events.length > 0) {
                 if (this.countBadgeEl) {
-                    this.countBadgeEl.textContent = `${events.length} lịch học`;
+                    this.countBadgeEl.textContent = `${events.length} sự kiện`;
                     this.countBadgeEl.style.display = "inline-block";
                 }
 
@@ -68,27 +70,20 @@ class ScheduleWidget {
                     const item = document.createElement("div");
                     item.className = "schedule-item";
 
-                    const locHtml = ev.location
-                        ? `<span class="schedule-item-loc">📍 ${ev.location}</span>`
-                        : "";
-                    const codeHtml = ev.code
-                        ? `<span class="schedule-code">${ev.code}</span>`
-                        : "";
-                    const noteHtml = ev.note
-                        ? `<span class="schedule-note">${ev.note}</span>`
-                        : "";
-
-                    item.innerHTML = `
-                        <div class="schedule-item-top">
-                            <div class="schedule-time-group">
-                                <span class="schedule-time">⏰ ${ev.time || "Cả ngày"}</span>
-                                ${noteHtml}
-                            </div>
-                            ${codeHtml}
-                        </div>
-                        <div class="schedule-item-title">${ev.title || "Sự kiện"}</div>
-                        ${locHtml ? `<div class="schedule-item-meta">${locHtml}</div>` : ""}
-                    `;
+                    const append = (parent, tag, cls, value) => {
+                        const node = document.createElement(tag);
+                        node.className = cls;
+                        node.textContent = String(value);
+                        parent.appendChild(node);
+                        return node;
+                    };
+                    const top = append(item, "div", "schedule-item-top", "");
+                    const times = append(top, "div", "schedule-time-group", "");
+                    append(times, "span", "schedule-time", "⏰ " + (ev.time || "Cả ngày"));
+                    if (ev.note) append(times, "span", "schedule-note", ev.note);
+                    if (ev.code) append(top, "span", "schedule-code", ev.code);
+                    append(item, "div", "schedule-item-title", ev.title || "Sự kiện");
+                    if (ev.location) append(item, "div", "schedule-item-loc", "📍 " + ev.location);
                     this.listContainer.appendChild(item);
                 });
             } else {
@@ -99,10 +94,9 @@ class ScheduleWidget {
 
                 const emptyState = document.createElement("div");
                 emptyState.className = "schedule-empty-state";
-                emptyState.innerHTML = `
-                    <span class="schedule-empty-icon">✨</span>
-                    <span class="schedule-empty-text">Không có lịch học nào trong ngày này</span>
-                `;
+                emptyState.textContent = unavailable
+                    ? (data.response_text || "Chưa lấy được dữ liệu lịch, chưa thể xác nhận lịch trình.")
+                    : "Không có sự kiện trong dữ liệu lịch của ngày này.";
                 this.listContainer.appendChild(emptyState);
             }
         }

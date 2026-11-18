@@ -9,6 +9,8 @@ class CameraManager {
     constructor() {
         this.stream = null;
         this.isActive = false;
+        this._generation = 0;
+        this._cancelPreview = null;
 
         // DOM Elements
         this.overlayEl = null;
@@ -130,94 +132,68 @@ class CameraManager {
      * @returns {Promise<boolean>}
      */
     async startPreview(mode = "photo") {
+        this.stopPreview();
+        const generation = this._generation;
+        let stream = null;
+        let abandoned = false;
+        let deadline;
         try {
-            // Đảm bảo các DOM elements luôn được kết nối
-            if (!this.overlayEl || !this.videoEl || !document.contains(this.overlayEl)) {
-                this.bindDom();
-            }
-
-            if (this.stream) {
-                this.stopPreview();
-            }
-
-            this.isActive = true;
+            if (!this.overlayEl || !this.videoEl || !document.contains(this.overlayEl)) this.bindDom();
+            if (!this.videoEl || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
             this.setMode(mode);
-
-            // 1. HIỂN THỊ GIAO DIỆN HUD CAMERA NGAY LẬP TỨC
-            if (this.overlayEl) {
-                if (this.overlayEl.parentNode !== document.body) {
-                    document.body.appendChild(this.overlayEl);
+            const cancelled = new Promise((resolve) => { this._cancelPreview = () => resolve(null); });
+            const acquiring = navigator.mediaDevices.getUserMedia({
+                video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+            }).then((result) => {
+                if (abandoned || generation !== this._generation) {
+                    result.getTracks().forEach((track) => track.stop());
+                    return null;
                 }
+                return result;
+            });
+            stream = await Promise.race([acquiring, cancelled, new Promise((resolve) => {
+                deadline = setTimeout(() => { abandoned = true; resolve(null); }, 8000);
+            })]);
+            clearTimeout(deadline);
+            if (!stream || generation !== this._generation) return false;
+            if (!stream.getVideoTracks().some((track) => track.readyState === "live")) return false;
+            this.stream = stream;
+            this.videoEl.srcObject = stream;
+            const ready = new Promise((resolve) => {
+                const check = () => {
+                    if (this.videoEl.readyState >= 2 && this.videoEl.videoWidth && this.videoEl.videoHeight) finish(true);
+                };
+                const finish = (value) => {
+                    clearTimeout(timer);
+                    this.videoEl.removeEventListener("loadeddata", check);
+                    this.videoEl.removeEventListener("loadedmetadata", check);
+                    resolve(value);
+                };
+                const timer = setTimeout(() => finish(false), 3000);
+                this.videoEl.addEventListener("loadeddata", check);
+                this.videoEl.addEventListener("loadedmetadata", check);
+                check();
+            });
+            const playing = this.videoEl.play().then(() => ready).catch(() => false);
+            if (!await Promise.race([playing, cancelled]) || generation !== this._generation) return false;
+            this._cancelPreview = null;
+            this.isActive = true;
+            if (this.overlayEl) {
+                if (this.overlayEl.parentNode !== document.body) document.body.appendChild(this.overlayEl);
                 this.overlayEl.style.display = "block";
                 this.overlayEl.classList.add("active");
             }
-
-            // Ẩn tất cả widget khác, chỉ chừa bottom AI bar
             document.body.classList.add("camera-fullscreen-active");
-
-            // Đảm bảo container master luôn ở trạng thái hiển thị
-            const masterContainer = document.getElementById("nlu-mirror-container");
-            if (masterContainer) {
-                masterContainer.classList.add("visible");
-            }
-
-            // 2. KHỞI TẠO LUỒNG WEBCAM (VỚI TỰ ĐỘNG CHỌN THIẾT BỊ VÀ THỬ CÁC RÀNG BUỘC)
-            if (typeof navigator !== "undefined" && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                try {
-                    let targetDeviceId = null;
-                    if (navigator.mediaDevices.enumerateDevices) {
-                        try {
-                            const devs = await navigator.mediaDevices.enumerateDevices();
-                            const videoDevs = devs.filter((d) => d.kind === "videoinput");
-                            const usbDev = videoDevs.find((d) => /usb|camera|uvc|webcam/i.test(d.label));
-                            if (usbDev) targetDeviceId = usbDev.deviceId;
-                        } catch (de) {}
-                    }
-
-                    const constraintsList = [
-                        targetDeviceId
-                            ? { video: { deviceId: { exact: targetDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false }
-                            : null,
-                        { video: { width: { ideal: 1280, max: 1920 }, height: { ideal: 720, max: 1080 } }, audio: false },
-                        { video: { width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
-                        { video: true, audio: false }
-                    ].filter(Boolean);
-
-                    let stream = null;
-                    for (const constraints of constraintsList) {
-                        try {
-                            stream = await navigator.mediaDevices.getUserMedia(constraints);
-                            if (stream) break;
-                        } catch (ce) {}
-                    }
-
-                    if (stream) {
-                        this.stream = stream;
-                        if (this.videoEl) {
-                            this.videoEl.srcObject = stream;
-                            this.videoEl.onloadedmetadata = () => {
-                                this.videoEl.play().catch(() => {});
-                            };
-                            try {
-                                await this.videoEl.play();
-                            } catch (pe) {}
-                        }
-                    } else if (typeof Log !== "undefined") {
-                        Log.warn("[CameraManager] Không thể mở luồng WebRTC trực tiếp. Sẽ dùng OpenCV backend chụp ảnh.");
-                    }
-                } catch (webrtcErr) {
-                    if (typeof Log !== "undefined") {
-                        Log.warn("[CameraManager] Lỗi khởi tạo WebRTC:", webrtcErr);
-                    }
-                }
-            }
-
             return true;
-        } catch (e) {
-            if (typeof Log !== "undefined") {
-                Log.error("[CameraManager] Lỗi hiển thị camera overlay:", e);
-            }
+        } catch (error) {
             return false;
+        } finally {
+            abandoned = true;
+            clearTimeout(deadline);
+            if (generation !== this._generation || !this.isActive) {
+                if (stream) stream.getTracks().forEach((track) => track.stop());
+                if (generation === this._generation) this.stopPreview();
+            }
         }
     }
 
@@ -307,6 +283,9 @@ class CameraManager {
      * Tắt live stream và đóng camera preview
      */
     stopPreview() {
+        this._generation++;
+        if (this._cancelPreview) this._cancelPreview();
+        this._cancelPreview = null;
         if (this.stream) {
             try {
                 this.stream.getTracks().forEach((track) => track.stop());

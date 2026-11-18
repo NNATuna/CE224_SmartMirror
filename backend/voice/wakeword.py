@@ -70,7 +70,7 @@ class WakeWordDetector:
         else:
             self.threshold = float(threshold or 0.35)
 
-        self.model_path = model_path or self._find_model_path()
+        self.model_path = model_path or os.getenv('WAKEWORD_MODEL_PATH') or self._find_model_path()
         self.oww: Optional[Model] = None
         self.model_name: Optional[str] = None
         self.is_ready = False

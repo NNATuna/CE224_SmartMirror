@@ -32,10 +32,11 @@ Các nhóm được ghép bằng mixin: phương thức vẫn chạy trên **cù
 Các module chức năng không import ngược `mirror_server.py` và không tự khởi
 động server, micro hoặc API khi import.
 
-Đây là bước tách cấu trúc, giữ nguyên chữ ký phương thức, payload WebSocket,
-route HTTP và thuật toán hiện tại. Các mixin chưa phải các service độc lập;
-chúng vẫn gọi chức năng khác qua instance dùng chung. Việc chuẩn hóa state,
-hủy tác vụ và sửa lỗi nghiệp vụ được thực hiện ở các thay đổi tiếp theo.
+Các mixin chưa phải các service độc lập; chúng vẫn gọi chức năng khác qua
+instance dùng chung. Sau bước tách cấu trúc, nhóm sửa điều phối đã thêm
+`RequestSession`/`SpeechSession`, hủy theo yêu cầu và sự kiện vòng đời TTS.
+Chi tiết giao thức, giới hạn và kiểm chứng:
+[báo cáo sửa điều phối 18/11/2026](../reports/2026-11-18-orchestration-fixes.md).
 
 Khi cần mock dependency trong kiểm thử, patch tại module sử dụng dependency
 (ví dụ `backend.controllers.microphone_controller.RealMicrophone`).
@@ -46,7 +47,69 @@ Chạy tại thư mục gốc dự án, trong môi trường đã cài dependenc
 
 ```bash
 .MMenv/bin/python -B -m unittest discover -s test/backend -v
+node test/frontend/test_voice_coordination.cjs
+node test/frontend/test_correctness.cjs
+node test/frontend/test_media_player.cjs
 ```
 
 Các kiểm tra dùng thiết bị, AI và network transport giả lập. Chúng không thay
 thế kiểm thử thực tế với camera/micro/loa.
+
+## Nhóm sửa tính đúng đắn 18/11/2026
+
+Đã bổ sung `ai/intent_policy.py` để kiểm tra ý định, `utils/dates.py` để dùng
+chung ngày/timezone, `services/photo_session.py` để quản lý phiên chụp và
+`hardware/volume_control.py` để xác nhận thay đổi âm lượng hệ thống.
+
+Lịch dùng `icalendar`/`recurring-ical-events` trong `requirements.txt`. Cập nhật
+backend/frontend cùng nhau vì chụp ảnh cần mã phiên, client sở hữu và xác nhận
+lưu. Xem [báo cáo BM-04…BM-09](../reports/2026-11-18-correctness-fixes.md) để biết
+phạm vi, giao thức, dependencies đã kiểm chứng và giới hạn còn lại.
+
+## Nhóm khép nhánh lỗi 18/11/2026
+
+Backend cần Python 3.11+; `utils/execution.py` quản lý deadline, worker có giới
+hạn và circuit breaker. Proxy nhạc nằm trong `transport/music_stream.py`,
+cache được xác minh ở `services/music_cache.py`, so khớp metadata tại
+`services/music_catalog.py`.
+
+`requirements.txt` khai báo SDK/HTTP/TTS dùng cho các API timeout đã kiểm tra.
+`ffprobe` là công cụ hệ thống để xác minh trước khi promote cache nhạc; thiếu
+công cụ thì stream vẫn có thể chạy nhưng không ghi cache hoàn chỉnh. Cấu hình
+thời gian và `MEDIA_PUBLIC_BASE_URL` có trong `.env.example`. Client có thể đặt
+`mediaHttpUrl` cho proxy công khai; cần cập nhật cả frontend/backend.
+
+Xem [báo cáo BM-11/BM-13/BM-14](../reports/2026-11-18-error-paths-and-media-fixes.md)
+để biết giao thức player, kiểm thử, các mặc định và giới hạn vận hành.
+
+## Kiểm soát truy cập, vận hành và bảo trì (nhóm 5–7)
+
+Cập nhật cả backend và MMM-StateControl. WebSocket/HTTP mặc định chỉ bind
+loopback; mở LAN điều khiển cần token và origin allowlist. Link ảnh/QR có chữ ký,
+không mở gallery cho người chỉ có link ảnh. Tạo QR hoàn toàn cục bộ.
+
+- `config.py`: nạp `.env` ở gốc, ưu tiên environment; không còn lịch cá nhân mặc định.
+- `transport/access.py`, `protocol.py`, `outbox.py`: policy, schema v1, giới hạn
+  đầu vào, queue/client, snapshot và ACK. Camera/media giữ ID độc lập với hội thoại.
+- `controllers/request_session.py`: `RuntimeState` là chủ sở hữu trạng thái;
+  facade giữ property tương thích. `action_dispatcher.py` thực thi intent đã kiểm tra.
+- `services/smart_home.py`: adapter mô phỏng hoặc HTTP cấu hình riêng có readback.
+- `controllers/lifecycle.py`: watchdog mic, maintenance, shutdown; `tts.shutdown()`
+  dừng worker. HTTP pages tách vào `transport/photo_pages.py`.
+- `services/maintenance.py`, `telemetry.py`: TTL/quota, bảo vệ file đang dùng,
+  trace tối đa 256 request và p50/p95. `/health` yêu cầu quyền điều khiển.
+
+Cài core hoặc core + hardware bằng các manifest riêng. Constraints đã kiểm thử
+cho Python 3.13/Linux aarch64 nằm ở gốc repo; preflight:
+`.MMenv/bin/python -m backend.preflight`. Kiểm thử frontend chạy từng file:
+`for suite in test/frontend/*.cjs; do node "$suite" || exit 1; done`.
+Workflow offline ở `.github/workflows/backend-offline.yaml`; chưa chạy trên GitHub.
+
+Chi tiết cấu hình, service mẫu, chính sách cache/ảnh, contract IoT, phép đo Pi và
+giới hạn kiểm chứng: [deploy/README.md](../deploy/README.md) và
+[báo cáo nhóm 5–7](../reports/2026-11-18-security-operations-and-maintenance.md).
+
+Tra cứu nhạc đã chuyển sang xếp hạng tên rút gọn/lỗi gõ nhẹ, nhận tên nghệ sĩ
+ngắn/hát chung và giữ nguyên thông tin phiên bản. Bản local thiếu ca sĩ có thể
+được mở với thông báo chưa xác nhận nghệ sĩ. Online xét metadata 10 kết quả rồi
+mới lấy một nguồn audio. Xem [báo cáo tìm nhạc linh hoạt](../reports/2026-11-18-flexible-music-search.md).

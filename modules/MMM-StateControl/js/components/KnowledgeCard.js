@@ -86,7 +86,14 @@ class KnowledgeCard {
                 facts.forEach((fact) => {
                     const chip = document.createElement("div");
                     chip.className = "entity-fact-chip";
-                    chip.innerHTML = `<span class="fact-sparkle">✦</span> <span class="fact-text">${fact}</span>`;
+                    const sparkle = document.createElement("span");
+                    sparkle.className = "fact-sparkle";
+                    sparkle.textContent = "✦ ";
+                    const value = document.createElement("span");
+                    value.className = "fact-text";
+                    value.textContent = String(fact);
+                    chip.appendChild(sparkle);
+                    chip.appendChild(value);
                     this.factsEl.appendChild(chip);
                 });
                 this.factsEl.style.display = "flex";
@@ -113,9 +120,11 @@ class KnowledgeCard {
 
             this.imgEl.onerror = function () {
                 if (self.loaderEl) self.loaderEl.style.display = "none";
-                // Ảnh dự phòng thiên nhiên chất lượng cao
-                self.imgEl.src = "https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=1000&auto=format&fit=crop&q=80";
-                self.imgEl.style.opacity = "1";
+                self.imgEl.onload = null;
+                self.imgEl.onerror = null;
+                self.imgEl.removeAttribute("src");
+                self.imgEl.style.opacity = "0";
+                if (self.captionEl) self.captionEl.textContent = "Không tải được hình ảnh phù hợp.";
             };
 
             this.imgEl.src = data.image_url || "";

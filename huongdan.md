@@ -1,5 +1,13 @@
 # 🔮 HƯỚNG DẪN CẤU HÌNH & VẬN HÀNH TRỢ LÝ AI GƯƠNG THÔNG MINH (MAGICMIRROR2)
 
+> Cập nhật 18/11/2026: xem [hướng dẫn vận hành hiện hành](deploy/README.md) và
+> [báo cáo nhóm 5–7](reports/2026-11-18-security-operations-and-maintenance.md).
+> Backend mặc định loopback, QR có thời hạn, Smart Home mặc định mô phỏng,
+> VAD là RMS và ngắt lời bằng wakeword. Các số đo tốc độ/độ chính xác/offline
+> trong phần lịch sử dưới đây chưa được xác nhận bởi đợt kiểm thử này;
+> cần model/cache phù hợp và thử lại trên thiết bị/API thực.
+
+
 Dự án đã được tích hợp toàn diện: **Phát Nhạc Thật (Real Audio Engine + Thư viện `music/`)**, **Google Gemini AI Engine Siêu Tốc (gemini-3.5-flash-lite)**, **Khung Bong Bóng Tròn Hoàn Hảo (Circular Orb Bubble)**, **Thanh Bottom Bar Tinh Gọn (Chỉ hiện 'Sẵn sàng')**, **Nhận diện giọng nói tiếng Việt tự động rảnh tay (Hands-Free Speech-to-Text)**, **Camera Webcam thật lưu vào `screen_shot/`**, và **Micro thật điều khiển sóng Siri Wave thời gian thực**.
 
 ---

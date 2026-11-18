@@ -6,7 +6,7 @@ Mô hình Nhận Dạng Giọng Nói Tiếng Việt Tại Biên (Edge Speech-to-
 - Kiến trúc: Zipformer RNN-Transducer (RNNT)
 - Số lượng tham số: ~30 triệu (30M parameters)
 - Định dạng: Quantized INT8 ONNX
-- Hiệu năng CPU: ~0.3s cho đoạn âm thanh 10–12 giây trên ARM Cortex-A76 (Raspberry Pi 5)
+- Hiệu năng CPU cần đo bằng model và thiết bị triển khai thực tế
 - Thư viện runtime: sherpa-onnx (offline, không cần internet)
 ====================================================================
 """
@@ -59,7 +59,7 @@ class LocalSTT:
             num_threads: Số luồng CPU sử dụng (mặc định 4 nhân tương ứng 4 nhân Pi 5)
             decoding_method: "greedy_search" (nhanh nhất) hoặc "modified_beam_search"
         """
-        self.model_dir = model_dir or self._find_model_dir()
+        self.model_dir = model_dir or os.getenv('STT_MODEL_DIR') or self._find_model_dir()
         self.num_threads = num_threads
         self.decoding_method = decoding_method
         self.recognizer: Optional[sherpa_onnx.OfflineRecognizer] = None

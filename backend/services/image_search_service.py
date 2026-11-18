@@ -9,6 +9,8 @@ import html
 import json
 import re
 import ssl
+from backend.utils.dates import local_now
+from backend.utils.execution import run_blocking, remaining, check_budget, setting, sdk_http_options
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -20,8 +22,6 @@ def _verify_image_url(url: str, timeout: float = 2.0) -> bool:
         return False
     try:
         ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
         req = urllib.request.Request(
             url,
             headers={
@@ -29,7 +29,7 @@ def _verify_image_url(url: str, timeout: float = 2.0) -> bool:
                 'Accept': 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8'
             }
         )
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        with urllib.request.urlopen(req, timeout=remaining(timeout), context=ctx) as resp:
             if resp.status == 200:
                 ctype = resp.headers.get('Content-Type', '').lower()
                 clength = resp.headers.get('Content-Length')
@@ -56,15 +56,13 @@ class ImageSearchServiceMixin:
            - Nếu có english_keyword (e.g. 'water buffalo', 'dog breeds', 'eiffel tower paris', 'asian elephant'):
            - Chuyển đổi turl của Microsoft CDN sang phân giải cao 1200x800 (&w=1200&h=800&c=7&rs=1).
            - Tốc độ tải dưới 50ms, không CORS, không chặn 403, ảnh từ kho ảnh quốc tế cực chuẩn xác.
-        4. Tier 3 (Bing Images Edge CDN qua Từ khóa tiếng Việt sạch):
-           - Tìm kiếm ảnh thực tế tiếng Việt, chuyển sang Microsoft Edge CDN 1200x800.
-        5. Tier 4 (Unsplash CDN Đảm bảo):
-           - Fallback hình ảnh thiên nhiên/thực thể sắc nét đảm bảo luôn tải thành công.
-        Mỗi URL trước khi trả về đều được kiểm tra _verify_image_url() đảm bảo HTTP 200 và định dạng ảnh thật!
+        4. Tier 3: thử Bing với từ khóa tiếng Việt.
+        Không tìm thấy ảnh phù hợp thì trả None; không thay bằng ảnh cố định.
+        URL tìm được được kiểm tra khả năng tải trước khi trả về.
         """
         raw_q = (query or "").strip()
         if not raw_q:
-            return "https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=1200&auto=format&fit=crop&q=80"
+            return None
 
         # Loại bỏ các tiền tố yêu cầu
         clean_q = re.sub(r"^(cho tôi xem ảnh|cho xem ảnh|xem ảnh|tìm ảnh|tìm hình ảnh|tìm kiếm ảnh|hình ảnh|xem hình|tìm hình|cho xem|ảnh|hình)\s*(về)?\s*", "", raw_q, flags=re.I).strip()
@@ -81,14 +79,13 @@ class ImageSearchServiceMixin:
         # TIER 1: Wikipedia Tiếng Việt / Wikimedia Commons (1280px CDN)
         # ==============================================================
         for try_title in [clean_wiki_title, clean_name.capitalize()]:
+            check_budget()
             try:
                 ua = "SmartMirrorAssistant/2.0 (https://github.com/MichMich/MagicMirror; info@smartmirror.local) Python-urllib/3.14"
                 url = f"https://vi.wikipedia.org/w/api.php?action=query&format=json&prop=pageimages|extracts&titles={urllib.parse.quote(try_title)}&pithumbsize=1280&exintro=1&explaintext=1"
                 req = urllib.request.Request(url, headers={'User-Agent': ua})
                 ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                with urllib.request.urlopen(req, timeout=3.5, context=ctx) as resp:
+                with urllib.request.urlopen(req, timeout=remaining(3.5), context=ctx) as resp:
                     data = json.loads(resp.read().decode('utf-8'))
                     pages = data.get('query', {}).get('pages', {})
                     for pid, pdata in pages.items():
@@ -112,9 +109,7 @@ class ImageSearchServiceMixin:
                     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
                 })
                 ctx = ssl.create_default_context()
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
-                with urllib.request.urlopen(b_req, timeout=4.0, context=ctx) as b_resp:
+                with urllib.request.urlopen(b_req, timeout=remaining(4.0), context=ctx) as b_resp:
                     content = b_resp.read().decode('utf-8', errors='ignore')
                     matches = re.findall(r'class="iusc"[^>]*?m="([^"]+)"', content)
                     for m in matches[:6]:
@@ -143,9 +138,7 @@ class ImageSearchServiceMixin:
                 'Accept-Language': 'vi-VN,vi;q=0.9'
             })
             ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            with urllib.request.urlopen(b_req, timeout=4.0, context=ctx) as b_resp:
+            with urllib.request.urlopen(b_req, timeout=remaining(4.0), context=ctx) as b_resp:
                 content = b_resp.read().decode('utf-8', errors='ignore')
                 matches = re.findall(r'class="iusc"[^>]*?m="([^"]+)"', content)
                 for m in matches[:6]:
@@ -164,9 +157,9 @@ class ImageSearchServiceMixin:
             print(f"[!] Lỗi Tier 3 Bing VI: {e}")
 
         # ==============================================================
-        # TIER 4: Guaranteed Fallback Unsplash CDN
+        # Không có kết quả: báo unavailable thay vì trả ảnh mẫu.
         # ==============================================================
-        return "https://images.unsplash.com/photo-1543466835-00a7907e9de1?w=1200&auto=format&fit=crop&q=80"
+        return None
 
     async def enrich_entity_knowledge(
         self,
@@ -207,9 +200,13 @@ class ImageSearchServiceMixin:
                 f'  "facts": ["Fact 1", "Fact 2", "Fact 3"]\n'
                 f"}}"
             )
-            for m in ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]:
+            for m in ["gemini-flash-lite-latest", "gemini-3.5-flash-lite"]:
                 try:
-                    res = self.ai.client.models.generate_content(model=m, contents=prompt)
+                    def enrich(model=m):
+                        from google.genai import types
+                        return self.ai.client.models.generate_content(model=model, contents=prompt,
+                            config=types.GenerateContentConfig(http_options=sdk_http_options()))
+                    res = await run_blocking(enrich, key='image.enrich', timeout=setting('PROVIDER_TIMEOUT', 4), breaker=True)
                     if res and res.text:
                         raw = res.text.strip()
                         raw = re.sub(r"^```(?:json)?\n", "", raw)
@@ -231,8 +228,8 @@ class ImageSearchServiceMixin:
             "entity_name": entity_name or clean_title,
             "english_keyword": english_keyword or query,
             "scientific_name": scientific_name or "Thực thể / Kiến thức bách khoa",
-            "summary": summary or f"Hình ảnh và thông tin tổng quan về {clean_title} được cập nhật trên Gương thông minh.",
-            "facts": facts or [f"Chủ đề: {clean_title}", "Hình ảnh: Độ phân giải cao"]
+            "summary": summary or "Chưa có thông tin bổ sung được xác minh cho chủ đề này.",
+            "facts": facts or []
         }
 
     async def search_web_image(
@@ -273,15 +270,25 @@ class ImageSearchServiceMixin:
 
         # 2. Tìm ảnh chất lượng cao đã qua tiền trạm xác thực
         if not image_url or "photo-1511739001486-6bfe10ce785f" in image_url or "photo-1543466835-00a7907e9de1" in image_url:
-            image_url = await asyncio.to_thread(
+            image_url = await run_blocking(
                 self.fetch_web_image,
-                query,
+                query, key='image.search', timeout=setting('IMAGE_TIMEOUT', 10),
                 english_keyword=resolved_en,
                 entity_name=resolved_name
             )
 
+        if not image_url:
+            await self.broadcast({'action': 'SEARCH', 'target': 'web_image', 'status': 'unavailable',
+                                  'source': 'web_image_search', 'query': query, 'image_url': None,
+                                  'observed_at': local_now().isoformat(),
+                                  'response_text': 'Không tìm thấy hình ảnh phù hợp lúc này.'})
+            await self.ai_speak('Không tìm thấy hình ảnh phù hợp lúc này.')
+            return
         payload = {
             "action": "SEARCH",
+            "status": "available",
+            "source": "web_image_search",
+            "observed_at": local_now().isoformat(),
             "target": "web_image",
             "query": query,
             "entity_name": resolved_name,

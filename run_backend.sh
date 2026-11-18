@@ -29,7 +29,4 @@ fi
 
 export PYTHONUNBUFFERED=1
 
-# Tự động giải phóng cổng 8085 nếu có phiên chạy cũ còn sót lại
-fuser -k 8085/tcp >/dev/null 2>&1 || true
-
 exec python3 backend/app_main.py "$@"

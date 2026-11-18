@@ -97,10 +97,6 @@ class StateManager {
                 this.masterContainerEl.classList.add("visible");
             }
 
-            if (this.bottomWave && !this.bottomWave.running) {
-                this.bottomWave.start();
-            }
-
             if (onStateTransition) {
                 onStateTransition(1, isStateChange);
             }
@@ -124,6 +120,10 @@ class StateManager {
      */
     updateAssistantStatus(status, text) {
         this.currentSubState = status;
+        if (this.bottomWave) {
+            if (status === "idle" || this.currentState === 0) this.bottomWave.stop();
+            else this.bottomWave.start();
+        }
         if (!this.statusTextEl) return;
 
         if (status === "idle") {

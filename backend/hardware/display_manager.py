@@ -20,6 +20,8 @@ import os
 import subprocess
 import sys
 import time
+import threading
+from backend.utils.execution import budget, remaining, setting
 
 class DisplayManager:
     """
@@ -29,77 +31,34 @@ class DisplayManager:
     def __init__(self):
         self.is_screen_on = True
 
-    def turn_off(self) -> bool:
-        """Tắt màn hình (Chuyển sang State 0)"""
-        self.is_screen_on = False
-        print("[🖥️ Display] Đang tắt đèn nền màn hình (State 0 - Sleep)...")
-
-        if os.name != "nt":
-            # 1. Thử lệnh Wayland (Raspberry Pi OS Bookworm)
+    def _set_power(self, enabled):
+        if not hasattr(self, '_power_lock'):
+            self._power_lock = threading.Lock()
+        with budget(setting('DISPLAY_TIMEOUT', 5)):
+            if not self._power_lock.acquire(timeout=remaining(5)):
+                return False
             try:
-                res = subprocess.run(["wlopm", "--off", "*"], capture_output=True, timeout=2)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
+                if os.name == 'nt':
+                    return False
+                for command in (["wlopm", "--on" if enabled else "--off", "*"],
+                                ["xset", "dpms", "force", "on" if enabled else "off"],
+                                ["vcgencmd", "display_power", "1" if enabled else "0"]):
+                    try:
+                        result = subprocess.run(command, capture_output=True, timeout=remaining(2))
+                        if result.returncode == 0:
+                            self.is_screen_on = enabled
+                            return True
+                    except (OSError, subprocess.SubprocessError):
+                        continue
+                return False
+            finally:
+                self._power_lock.release()
 
-            # 2. Thử lệnh X11 DPMS
-            try:
-                res = subprocess.run(["xset", "dpms", "force", "off"], capture_output=True, timeout=2)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
+    def turn_off(self):
+        return self._set_power(False)
 
-            # 3. Thử lệnh vcgencmd (Raspberry Pi legacy)
-            try:
-                res = subprocess.run(["vcgencmd", "display_power", "0"], capture_output=True, timeout=2)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
-        else:
-            # Trên Windows khi dev/test
-            print("[🖥️ Display (Windows)] Mô phỏng tắt màn hình State 0 thành công.")
-            return True
-
-        return False
-
-    def turn_on(self) -> bool:
-        """Bật lại màn hình (Chuyển sang State 1)"""
-        self.is_screen_on = True
-        print("[🖥️ Display] Đang bật lại màn hình (State 1 - Active)...")
-
-        if os.name != "nt":
-            # 1. Thử lệnh Wayland
-            try:
-                res = subprocess.run(["wlopm", "--on", "*"], capture_output=True, timeout=2)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
-
-            # 2. Thử lệnh X11
-            try:
-                res = subprocess.run(["xset", "dpms", "force", "on"], capture_output=True, timeout=2)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
-
-            # 3. Thử lệnh vcgencmd
-            try:
-                res = subprocess.run(["vcgencmd", "display_power", "1"], capture_output=True, timeout=2)
-                if res.returncode == 0:
-                    return True
-            except Exception:
-                pass
-        else:
-            # Trên Windows
-            print("[🖥️ Display (Windows)] Mô phỏng bật màn hình State 1 thành công.")
-            return True
-
-        return False
+    def turn_on(self):
+        return self._set_power(True)
 
 # Singleton
 _display_manager_instance = None

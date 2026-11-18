@@ -95,6 +95,7 @@ screen_shot/
 
 # Generated data and local recordings (already tracked files need separate handling).
 /data/tts_cache/
+/data/calendar/
 /backend/services/calendar_cache.ics
 /test/records/
 /test/*.wav

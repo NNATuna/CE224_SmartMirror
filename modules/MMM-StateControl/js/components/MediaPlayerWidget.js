@@ -1,271 +1,245 @@
-/**
- * ====================================================================
- *   MEDIA PLAYER WIDGET (MINI MUSIC PLAYER)
- *   Widget trình phát nhạc mini tại góc dưới bên phải (BOTTOM_RIGHT)
- *   - Đĩa than quay tít khi phát nhạc (Spinning Vinyl Disc)
- *   - Cột sóng âm thanh nhảy theo điệu nhạc (Jumping Wave Bars)
- *   - Quản lý luồng âm thanh nền HTML5 Audio API
- * ====================================================================
- */
+/** Music state follows the current Audio instance; stale events cannot replace it. */
 class MediaPlayerWidget {
     constructor(config = {}) {
-        this.widgetEl = null;
-        this.titleEl = null;
-        this.artistEl = null;
-        this.statusEl = null;
+        this.widgetEl = this.titleEl = this.artistEl = this.statusEl = null;
         this.bgAudio = null;
         this._hideTimer = null;
-        this._isDucked = false;
+        this._generation = 0;
         this._pausedByVoice = false;
+        this._isDucked = false;
         this._targetVolume = 0.65;
-        // Cấu hình: có tự động phát lại bài hát sau khi trợ lý trả lời xong hay không (mặc định: false - tạm dừng hẳn để tránh nhiễu mic)
+        this._desired = 'stopped';
+        this._playbackId = null;
+        this._mediaId = null;
+        this._lastReport = null;
         this.autoResumeAfterVoice = config.autoResumeMusicAfterVoice ?? false;
+        this.onPlayback = config.onPlayback || null;
+        this.mediaHttpUrl = config.mediaHttpUrl || null;
     }
 
     createDom() {
-        const widget = document.createElement("div");
-        widget.id = "nlu-media-player-widget";
-        widget.className = "nlu-media-player-widget";
-        widget.innerHTML = `
-            <div class="media-icon-disc">🎵</div>
-            <div class="media-info">
-                <div class="media-title" id="nlu-media-title">Chưa phát nhạc</div>
-                <div class="media-artist" id="nlu-media-artist">---</div>
-                <div class="media-status" id="nlu-media-status">Sẵn sàng</div>
-            </div>
-            <div class="media-wave-bars">
-                <span></span><span></span><span></span><span></span>
-            </div>
-        `;
+        const widget = document.createElement('div');
+        widget.id = 'nlu-media-player-widget';
+        widget.className = 'nlu-media-player-widget';
+        widget.innerHTML = `<div class="media-icon-disc">🎵</div><div class="media-info">
+            <div class="media-title" id="nlu-media-title">Chưa phát nhạc</div>
+            <div class="media-artist" id="nlu-media-artist"></div>
+            <div class="media-status" id="nlu-media-status">Sẵn sàng</div></div>
+            <div class="media-wave-bars"><span></span><span></span><span></span><span></span></div>`;
         return widget;
     }
 
     bindDom() {
-        this.widgetEl = document.getElementById("nlu-media-player-widget");
-        this.titleEl = document.getElementById("nlu-media-title");
-        this.artistEl = document.getElementById("nlu-media-artist");
-        this.statusEl = document.getElementById("nlu-media-status");
+        this.widgetEl = document.getElementById('nlu-media-player-widget');
+        this.titleEl = document.getElementById('nlu-media-title');
+        this.artistEl = document.getElementById('nlu-media-artist');
+        this.statusEl = document.getElementById('nlu-media-status');
+    }
+
+    _clearTimer() {
+        if (this._hideTimer) clearTimeout(this._hideTimer);
         this._hideTimer = null;
     }
 
+    _state(state, reason = null) {
+        this._observed = state;
+        const labels = { loading: 'Đang tải...', playing: 'Đang phát', paused: 'Tạm dừng',
+            stopped: 'Đã dừng', ended: 'Đã phát xong', error: 'Không phát được âm thanh' };
+        if (this.statusEl) this.statusEl.textContent = labels[state] || state;
+        if (this.widgetEl) {
+            if (state === 'playing') this.widgetEl.classList.add('media-playing');
+            else this.widgetEl.classList.remove('media-playing');
+        }
+        const report = state + ':' + reason;
+        if (this._playbackId && report !== this._lastReport && this.onPlayback) {
+            this.onPlayback({ action: 'MEDIA_PLAYBACK', playback_id: this._playbackId,
+                media_id: this._mediaId, state, reason });
+        }
+        this._lastReport = report;
+    }
+
     _ensureAudio() {
-        if (!this.bgAudio) {
-            this.bgAudio = new Audio();
-            this._targetVolume = 0.65;
-            this._isDucked = false;
-            this.bgAudio.volume = this._targetVolume;
-
-            const self = this;
-            this.bgAudio.onended = function () {
-                if (self.statusEl) self.statusEl.textContent = "Đã phát xong";
-                self._isDucked = false;
-                if (self.widgetEl) self.widgetEl.classList.remove("media-playing");
-
-                // Tự động ẩn widget sau 2.5 giây khi phát hết bài
-                if (self._hideTimer) clearTimeout(self._hideTimer);
-                self._hideTimer = setTimeout(() => {
-                    self.hide();
-                }, 2500);
-            };
-            this.bgAudio.onerror = function (err) {
-                if (typeof Log !== "undefined") {
-                    Log.warn("[MediaPlayerWidget] Audio Error hoặc không thể tải link nhạc:", err);
-                }
-            };
-        }
-        return this.bgAudio;
+        if (this.bgAudio) return this.bgAudio;
+        const audio = new Audio();
+        this.bgAudio = audio;
+        audio.volume = this._targetVolume;
+        const generation = this._generation;
+        const active = () => this.bgAudio === audio && generation === this._generation;
+        audio.onplaying = () => {
+            if (!active()) return;
+            if (this._pausedByVoice || this._desired !== 'playing') {
+                audio.pause();
+                return;
+            }
+            this._state('playing');
+        };
+        audio.onwaiting = audio.onstalled = () => {
+            if (active() && this._desired === 'playing' && !this._pausedByVoice) this._state('loading');
+        };
+        audio.onpause = () => {
+            if (active() && this._desired !== 'error') this._state(this._desired === 'stopped' ? 'stopped' : 'paused');
+        };
+        audio.onended = () => {
+            if (!active()) return;
+            this._pausedByVoice = false;
+            this._desired = 'ended';
+            this._state('ended');
+            this._clearTimer();
+            this._hideTimer = setTimeout(() => { if (active()) this.hide(); }, 2500);
+        };
+        audio.onerror = () => {
+            if (!active()) return;
+            this._desired = 'error';
+            this._pausedByVoice = false;
+            this._state('error', audio.error && audio.error.code === 3 ? 'decode_error' : 'network_error');
+        };
+        return audio;
     }
 
-    /**
-     * Tạm dừng hoàn toàn nhạc khi phát hiện 'Hey Mirror' để Micro thu âm câu lệnh sạch 100%
-     */
-    pauseForVoice() {
-        if (this.bgAudio && !this.bgAudio.paused) {
-            this._pausedByVoice = true;
-            this.bgAudio.pause();
-            if (this.widgetEl) {
-                this.widgetEl.classList.remove("media-playing");
-            }
-            if (this.statusEl) {
-                this.statusEl.textContent = "Tạm dừng (Hey Mirror)";
-            }
-            if (typeof Log !== "undefined") {
-                Log.info("[MediaPlayerWidget] ⏸️ Đã tạm dừng nhạc do Hey Mirror kích hoạt.");
-            }
+    _disposeAudio() {
+        const previous = this.bgAudio;
+        this.bgAudio = null;
+        this._generation++;
+        if (previous) {
+            previous.onplaying = previous.onwaiting = previous.onstalled = previous.onpause = previous.onended = previous.onerror = null;
+            previous.pause();
+            previous.removeAttribute('src');
+            previous.load();
         }
     }
 
-    /**
-     * Phục hồi trạng thái phát nhạc sau khi trợ lý đã xử lý xong và quay về IDLE (nếu autoResumeAfterVoice = true)
-     */
-    resumeAfterVoice() {
-        if (!this.autoResumeAfterVoice) {
+    _play() {
+        const audio = this._ensureAudio();
+        const generation = this._generation;
+        this._state('loading');
+        try {
+            const promise = audio.play();
+            if (promise && promise.catch) promise.catch((error) => {
+                if (audio !== this.bgAudio || generation !== this._generation) return;
+                if (this._pausedByVoice || this._desired !== 'playing') return;
+                this._desired = 'error';
+                this._state('error', error && error.name === 'NotAllowedError' ? 'not_allowed' : 'play_failed');
+            });
+        } catch (error) {
+            this._desired = 'error';
+            this._state('error', 'play_failed');
+        }
+    }
+
+    restoreSnapshot(data) {
+        // Preserve an existing player on reconnect. A new renderer starts paused.
+        if (this.bgAudio && data.playback_id === this._playbackId) {
+            this._lastReport = null;
+            this._state(this._observed || 'paused');
             return;
         }
-        if (this.bgAudio && this._pausedByVoice) {
-            this._pausedByVoice = false;
-            if (this.widgetEl) {
-                this.widgetEl.classList.add("media-playing");
-                this.widgetEl.classList.add("visible");
-            }
-            if (this.statusEl) {
-                this.statusEl.textContent = "Đang phát";
-            }
-            const targetVol = this._targetVolume || 0.65;
-            this.bgAudio.volume = 0.05;
-            const playPromise = this.bgAudio.play();
-            if (playPromise !== undefined) {
-                playPromise.then(() => {
-                    // Fade in mượt mà trong 400ms
-                    let curVol = 0.05;
-                    const step = (targetVol - 0.05) / 8;
-                    const fadeInterval = setInterval(() => {
-                        curVol = Math.min(targetVol, curVol + step);
-                        if (this.bgAudio) this.bgAudio.volume = curVol;
-                        if (curVol >= targetVol) clearInterval(fadeInterval);
-                    }, 50);
-                }).catch((err) => {
-                    if (typeof Log !== "undefined") {
-                        Log.warn("[MediaPlayerWidget] Không thể tiếp tục phát nhạc:", err);
-                    }
-                });
-            }
-        }
-    }
-
-    /**
-     * Audio Ducking: Giảm nhanh âm lượng nhạc xuống ~15% khi trợ lý đang lắng nghe người nói
-     * @param {number} targetVolume 
-     */
-    duck(targetVolume = 0.15) {
-        if (this.bgAudio && !this.bgAudio.paused) {
-            this._isDucked = true;
-            this.bgAudio.volume = targetVolume;
-            if (this.statusEl) this.statusEl.textContent = "Lắng nghe (Hạ âm lượng)";
-        }
-    }
-
-    /**
-     * Phục hồi âm lượng bài hát khi trợ lý đã xử lý xong câu lệnh
-     */
-    unduck() {
-        if (this.bgAudio && !this.bgAudio.paused && this._isDucked) {
-            this._isDucked = false;
-            this.bgAudio.volume = this._targetVolume || 0.65;
-            if (this.statusEl) this.statusEl.textContent = "Đang phát";
-        }
+        this.update({ ...data, state: data.state === 'error' ? 'error' : 'paused' });
     }
 
     update(data) {
         if (!this.widgetEl) return;
-
-        if (this.titleEl) this.titleEl.textContent = data.title || "Bài hát";
-        if (this.artistEl) this.artistEl.textContent = data.artist || "Ca sĩ";
-
-        const state = (data.state || "playing").toLowerCase();
-        const audio = this._ensureAudio();
-        const audioUrl = data.audio_url || data.url || "/modules/MMM-StateControl/music/sample_chill.mp3";
-
-        if (state === "loading" || state === "downloading") {
-            this._pausedByVoice = false;
-            if (this._hideTimer) {
-                clearTimeout(this._hideTimer);
-                this._hideTimer = null;
-            }
-            if (this.statusEl) this.statusEl.textContent = "Đang tải từ YouTube...";
-            this.widgetEl.classList.add("visible");
-            this.widgetEl.classList.remove("media-playing");
+        const state = String(data.state || 'playing').toLowerCase();
+        const id = data.playback_id || null;
+        this._clearTimer();
+        this.widgetEl.classList.add('visible');
+        if (this.titleEl) this.titleEl.textContent = data.title || 'Chưa có tên bài';
+        if (this.artistEl) this.artistEl.textContent = data.artist || 'Chưa rõ nghệ sĩ';
+        if (id !== this._playbackId) {
+            this._disposeAudio();
+            this._playbackId = id;
+            this._mediaId = data.media_id || null;
+            this._lastReport = null;
+        }
+        this._pausedByVoice = false;
+        if (['paused', 'pause', 'stopped', 'stop'].includes(state)) {
+            this._desired = ['paused', 'pause'].includes(state) ? 'paused' : 'stopped';
             if (this.bgAudio) {
                 this.bgAudio.pause();
+                if (this._desired === 'stopped') this.bgAudio.currentTime = 0;
             }
+            this._state(this._desired);
             return;
         }
+        if (state === 'error') {
+            this._desired = 'error';
+            this._disposeAudio();
+            this._state('error', 'missing_source');
+            return;
+        }
+        this._desired = 'playing';
+        const source = data.audio_url || data.url;
+        if (!source) {
+            this._desired = 'error';
+            this._disposeAudio();
+            this._state('error', 'missing_source');
+            return;
+        }
+        try {
+            const base = source.startsWith('/stream_music') && this.mediaHttpUrl
+                ? this.mediaHttpUrl : window.location.href;
+            const proxy = new URL(source, base);
+            const target = this.mediaHttpUrl && (source.startsWith('/stream_music') || data.media_id)
+                ? this.mediaHttpUrl.replace(/\/$/, '') + '/stream_music' + proxy.search : proxy.href;
+            let audio = this._ensureAudio();
+            if (audio.src && audio.src !== target) {
+                this._disposeAudio();
+                audio = this._ensureAudio();
+            }
+            if (audio.src !== target) {
+                audio.src = target;
+                audio.load();
+            }
+            this._play();
+        } catch (error) {
+            this._desired = 'error';
+            this._disposeAudio();
+            this._state('error', 'missing_source');
+        }
+    }
 
-        if (state === "playing") {
+    pauseForVoice() {
+        if (this.bgAudio && this._desired === 'playing') {
+            this._pausedByVoice = true;
+            this.bgAudio.pause();
+            this._state('paused');
+        }
+    }
+
+    resumeAfterVoice() {
+        if (this.autoResumeAfterVoice && this._pausedByVoice && this._desired === 'playing') {
             this._pausedByVoice = false;
-            // Hủy timer ẩn nếu đang có
-            if (this._hideTimer) {
-                clearTimeout(this._hideTimer);
-                this._hideTimer = null;
-            }
+            this._clearTimer();
+            this._play();
+        }
+    }
 
-            if (this.statusEl) this.statusEl.textContent = "Đang phát";
-            this.widgetEl.classList.add("media-playing");
-            this.widgetEl.classList.add("visible");
+    duck(targetVolume = 0.15) {
+        if (this.bgAudio && !this.bgAudio.paused) {
+            this._isDucked = true;
+            this.bgAudio.volume = targetVolume;
+        }
+    }
 
-            try {
-                const targetUrl = new URL(audioUrl, window.location.href).href;
-                if (audio.src !== targetUrl) {
-                    audio.pause();
-                    audio.src = targetUrl;
-                    audio.currentTime = 0;
-                    audio.load();
-                }
-                const playPromise = audio.play();
-                if (playPromise !== undefined) {
-                    playPromise.then(() => {
-                        if (typeof Log !== "undefined") {
-                            Log.info("[MediaPlayerWidget] Đang phát nhạc: " + (data.title || ""));
-                        }
-                    }).catch((err) => {
-                        if (typeof Log !== "undefined") {
-                            Log.warn("[MediaPlayerWidget] Trình duyệt chưa cho phép phát âm thanh: ", err);
-                        }
-                    });
-                }
-            } catch (e) {
-                if (typeof Log !== "undefined") {
-                    Log.error("[MediaPlayerWidget] Lỗi phát nhạc:", e);
-                }
-            }
-
-        } else if (state === "paused" || state === "pause" || state === "stopped" || state === "stop") {
-            this._pausedByVoice = false;
-            if (this.statusEl) this.statusEl.textContent = "Đã dừng";
-            this.widgetEl.classList.remove("media-playing");
-            if (this.bgAudio) {
-                this.bgAudio.pause();
-                if (state === "stopped" || state === "stop") {
-                    this.bgAudio.currentTime = 0;
-                }
-            }
-
-            // Người dùng yêu cầu tắt nhạc/dừng nhạc: Ẩn widget sau 600ms chuyển cảnh mượt mà
-            if (this._hideTimer) clearTimeout(this._hideTimer);
-            this._hideTimer = setTimeout(() => {
-                this.hide();
-            }, 600);
+    unduck() {
+        if (this.bgAudio && this._isDucked) {
+            this._isDucked = false;
+            this.bgAudio.volume = this._targetVolume;
         }
     }
 
     stop() {
+        this._desired = 'stopped';
         this._pausedByVoice = false;
-        if (this._hideTimer) {
-            clearTimeout(this._hideTimer);
-            this._hideTimer = null;
-        }
-        if (this.widgetEl) {
-            this.widgetEl.classList.remove("media-playing");
-            this.widgetEl.classList.remove("visible");
-        }
-        if (this.bgAudio) {
-            this.bgAudio.pause();
-            this.bgAudio.currentTime = 0;
-        }
+        this._clearTimer();
+        this._disposeAudio();
+        this._state('stopped');
+        this.hide();
     }
 
     hide() {
-        if (this._hideTimer) {
-            clearTimeout(this._hideTimer);
-            this._hideTimer = null;
-        }
-        if (this.widgetEl) {
-            this.widgetEl.classList.remove("visible");
-            this.widgetEl.classList.remove("media-playing");
-        }
+        this._clearTimer();
+        if (this.widgetEl) this.widgetEl.classList.remove('visible');
     }
 }
 
-if (typeof window !== "undefined") {
-    window.MediaPlayerWidget = MediaPlayerWidget;
-}
+if (typeof window !== 'undefined') window.MediaPlayerWidget = MediaPlayerWidget;

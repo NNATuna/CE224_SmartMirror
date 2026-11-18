@@ -1,4 +1,12 @@
 # 🪞 BÁO CÁO TIẾN TRÌNH & KẾT QUẢ ĐẠT ĐƯỢC
+
+> Cập nhật 18/11/2026: xem [hướng dẫn vận hành hiện hành](deploy/README.md) và
+> [báo cáo nhóm 5–7](reports/2026-11-18-security-operations-and-maintenance.md).
+> Backend mặc định loopback, QR có thời hạn, Smart Home mặc định mô phỏng,
+> VAD là RMS và ngắt lời bằng wakeword. Các số đo tốc độ/độ chính xác/offline
+> trong phần lịch sử dưới đây chưa được xác nhận bởi đợt kiểm thử này;
+> cần model/cache phù hợp và thử lại trên thiết bị/API thực.
+
 ## DỰ ÁN GƯƠNG THÔNG MINH TRỢ LÝ AI (AI SMART MIRROR 2.0)
 
 > **Tác giả / Nhóm phát triển:** MagicMirror AI Team  

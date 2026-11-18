@@ -19,14 +19,7 @@ class SmartHomeWidget {
         widget.innerHTML = `
             <div class="smarthome-header">🏠 Nhà Thông Minh</div>
             <div class="smarthome-list" id="nlu-smarthome-list">
-                <div class="smarthome-item">
-                    <span class="device-name">Đèn phòng</span>
-                    <span class="device-status status-on">ON</span>
-                </div>
-                <div class="smarthome-item">
-                    <span class="device-name">Máy lạnh</span>
-                    <span class="device-status status-on">24°C</span>
-                </div>
+                Chưa có trạng thái thiết bị
             </div>
         `;
         return widget;
@@ -46,10 +39,14 @@ class SmartHomeWidget {
                 const item = document.createElement("div");
                 item.className = "smarthome-item";
                 const isOnline = dev.status && (dev.status === "ON" || dev.status === "LOCKED" || dev.status.includes("°"));
-                item.innerHTML = `
-                    <span class="device-name">${dev.name}</span>
-                    <span class="device-status ${isOnline ? 'status-on' : 'status-off'}">${dev.status}</span>
-                `;
+                const name = document.createElement("span");
+                name.className = "device-name";
+                name.textContent = String(dev.name);
+                const status = document.createElement("span");
+                status.className = "device-status " + (isOnline ? "status-on" : "status-off");
+                status.textContent = String(dev.status) + (data.status === "simulated" ? " (mô phỏng)" : "");
+                item.appendChild(name);
+                item.appendChild(status);
                 this.listContainer.appendChild(item);
             });
         }
