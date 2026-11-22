@@ -12,7 +12,7 @@ import websockets
 
 from backend.controllers.request_session import RequestSession, current_request
 from backend.utils.execution import current_deadline, setting
-from backend.transport.protocol import VERSION, ProtocolError, validate_command, RateLimit
+from backend.transport.protocol import VERSION, ProtocolError, validate_command, RateLimit, PHOTO_ACTIONS
 from backend.transport.outbox import Outbox
 
 
@@ -29,7 +29,8 @@ class WebSocketServerMixin:
                 'job': {'request_id': request.request_id, 'cancelled': request.cancelled.is_set(),
                         'presentation': dict(request.presentation) if not request.cancelled.is_set() else None} if request else None,
                 'media': getattr(self, '_media_playback', None),
-                'smart_home': getattr(self, '_smart_home', None)}
+                'smart_home': getattr(self, '_smart_home', None),
+                'calendar': getattr(self, '_dashboard_calendar', None)}
 
     async def _accept_connection(self, websocket):
         pending = getattr(self, '_auth_pending', 0)
@@ -85,7 +86,9 @@ class WebSocketServerMixin:
         client_id = uuid4().hex
         self._client_ids[websocket] = client_id
         pending = set()
+        gesture_pending = set()
         limiter = RateLimit()
+        gesture_limiter = RateLimit()  # Preview traffic must not consume the control budget.
         seen = {}
         if not hasattr(self, '_outboxes'):
             self._outboxes = {}
@@ -102,15 +105,19 @@ class WebSocketServerMixin:
         try:
             async for message in websocket:
                 try:
-                    if not limiter.accept():
-                        await websocket.close(code=1008, reason='Rate limit')
-                        break
                     try:
                         data = validate_command(json.loads(message))
                     except (ValueError, TypeError) as exc:
+                        if not limiter.accept():
+                            await websocket.close(code=1008, reason='Rate limit')
+                            break
                         outbox.offer({'version': VERSION, 'action': 'PROTOCOL_ERROR',
                                       'reason': str(exc)[:80] if isinstance(exc, ProtocolError) else 'invalid_json'})
                         continue
+                    active_limiter = gesture_limiter if data['action'] == 'PHOTO_GESTURE_FRAME' else limiter
+                    if not active_limiter.accept():
+                        await websocket.close(code=1008, reason='Rate limit')
+                        break
                     message_id = data.get('message_id')
                     if message_id and message_id in seen:
                         outbox.offer({'version': VERSION, 'action': 'ACK', 'message_id': message_id,
@@ -118,8 +125,7 @@ class WebSocketServerMixin:
                         continue
                     act = data.get("action") or data.get("type")
                     request = self._request
-                    photo_message = act in ('UI_APPLIED', 'MEDIA_PLAYBACK', 'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
-                                            'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO')
+                    photo_message = act in PHOTO_ACTIONS or act in ('UI_APPLIED', 'MEDIA_PLAYBACK')
                     if not photo_message and data.get("request_id") and (request is None or
                             data["request_id"] != request.request_id):
                         continue
@@ -132,9 +138,7 @@ class WebSocketServerMixin:
                         while len(seen) > 128: seen.pop(next(iter(seen)))
 
                     async def dispatch(message, session, photo_message=photo_message):
-                        token = current_request.set(None if message.get('action') in (
-                            'UI_APPLIED', 'MEDIA_PLAYBACK', 'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
-                            'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO') else session)
+                        token = current_request.set(None if photo_message else session)
                         detached = message.get('action') in ('MEDIA_PLAYBACK', 'UI_APPLIED')
                         photo = getattr(self, '_photo_session', None)
                         timing = current_deadline.set(None if detached else (
@@ -155,7 +159,22 @@ class WebSocketServerMixin:
                             current_deadline.reset(timing)
                             current_request.reset(token)
 
-                    if act in ("CLIENT_VISION_FRAME", "TRIGGER_BACKEND_VISION", "TRIGGER_BACKEND_CAPTURE", "CLIENT_PHOTO_CAPTURED"):
+                    if act == 'PHOTO_GESTURE_FRAME':
+                        # Inference cannot block control reception or reject an actual photo as busy.
+                        if gesture_pending:
+                            photo = self._accept_photo_message(data, client_id)
+                            if photo:
+                                photo.reset_gesture()
+                            outbox.offer({'version': VERSION, 'action': 'PHOTO_GESTURE_RESULT',
+                                          'photo_session_id': data['photo_session_id'],
+                                          'frame_id': data['frame_id'], 'status': 'reset'})
+                            continue
+                        task = asyncio.create_task(dispatch(data, request))
+                        gesture_pending.add(task)
+                        task.add_done_callback(gesture_pending.discard)
+                        task.add_done_callback(self._client_action_done)
+                        await asyncio.sleep(0)
+                    elif act in ("CLIENT_VISION_FRAME", "TRIGGER_BACKEND_VISION", "TRIGGER_BACKEND_CAPTURE", "CLIENT_PHOTO_CAPTURED"):
                         # Keep one camera/AI task per connection and receive interrupts.
                         if pending:
                             if message_id: seen[message_id] = 'busy'
@@ -179,6 +198,7 @@ class WebSocketServerMixin:
         except Exception:
             pass
         finally:
+            pending.update(gesture_pending)
             for task in list(pending):
                 task.cancel()
             if pending:
@@ -212,6 +232,8 @@ class WebSocketServerMixin:
             return
         if act == 'MEDIA_PLAYBACK':
             await self.handle_media_playback(data, client_id)
+        elif act == 'PHOTO_GESTURE_FRAME':
+            await self.handle_photo_gesture(data, client_id)
         elif act in ('PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
                    'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO'):
             await self.handle_photo_message(data, client_id)

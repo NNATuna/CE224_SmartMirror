@@ -53,7 +53,7 @@ body.camera-fullscreen-active .nlu-fullscreen-camera-overlay {
     width: 100vw;
     height: 100vh;
     z-index: 9990;
-    background: radial-gradient(circle at center, rgba(15, 23, 42, 0.85) 0%, rgba(3, 7, 18, 0.98) 100%);
+    background: #000;
     overflow: hidden;
     pointer-events: none;
     opacity: 0;
@@ -65,17 +65,87 @@ body.camera-fullscreen-active .nlu-fullscreen-camera-overlay {
     pointer-events: auto;
 }
 
-/* Video Live Feed: Toàn màn hình & Phản chiếu như gương thật (scaleX(-1)) */
+/* Fit the entire sensor image. Portrait screens leave black space above/below;
+   a matching landscape screen fills completely. HUD coordinates use this area. */
+.camera-image-area {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(100vw, calc(100vh * var(--camera-aspect, 1.777777778)));
+    height: min(100vh, calc(100vw / var(--camera-aspect, 1.777777778)));
+}
+
+/* Video Live Feed: Phản chiếu như gương thật (scaleX(-1)) */
 .camera-preview-video {
     position: absolute;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
     transform: scaleX(-1);
     filter: contrast(1.05) brightness(1.02);
 }
+
+/* Photo mode shows the detected hand box and its hold timer without region guides. */
+.nlu-fullscreen-camera-overlay[data-camera-mode="photo"] .camera-hud-viewfinder,
+.nlu-fullscreen-camera-overlay[data-camera-mode="photo"] .camera-mode-badge,
+.nlu-fullscreen-camera-overlay[data-camera-mode="photo"] .camera-posing-hint {
+    display: none !important;
+}
+
+.photo-gesture-hud {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 6;
+    font-family: inherit;
+}
+.gesture-hand-box {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid #ffe67c;
+    border-radius: 6px;
+}
+.gesture-hand-box[hidden] { display: none; }
+.gesture-hand-label {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 2px 5px;
+    background: rgba(0, 0, 0, 0.65);
+    color: #ffe67c;
+    font-size: 13px;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.gesture-hold-indicator {
+    position: absolute;
+    width: 48px;
+    height: 48px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.3);
+    color: #57f2ba;
+}
+.gesture-hold-indicator[hidden] { display: none; }
+.gesture-hold-indicator svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.gesture-hold-track, .gesture-hold-arc { fill: none; stroke-width: 3; }
+.gesture-hold-track { stroke: rgba(255, 255, 255, 0.3); }
+.gesture-hold-arc { stroke: currentColor; stroke-dasharray: 100 100; stroke-dashoffset: 0; stroke-linecap: round; }
+.gesture-hold-seconds {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: white;
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1;
+    text-shadow: 0 1px 3px black;
+}
+.photo-gesture-hud[data-region="cancel"] .gesture-hold-indicator { color: #ff8585; }
 
 /* Viewfinder Khung ngắm Sci-Fi */
 .camera-hud-viewfinder {

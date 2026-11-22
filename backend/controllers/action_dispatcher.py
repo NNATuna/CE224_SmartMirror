@@ -85,6 +85,24 @@ class ActionDispatcherMixin:
             except ValueError:
                 await self.ai_speak('Ngày bạn yêu cầu không hợp lệ. Bạn kiểm tra lại nhé.')
 
+        elif action == "REFRESH_CALENDAR":
+            agent = getattr(self, '_dashboard_agent', None)
+            if agent is None:
+                message = 'Chưa bật kết nối lịch với máy chủ, tôi chưa thể làm mới lịch.'
+                success = False
+            else:
+                try:
+                    await agent.refresh_calendar()
+                    self._ensure_current_request()
+                    message = 'Đã đồng bộ lịch với máy chủ.'
+                    success = True
+                except Exception:
+                    message = 'Chưa cập nhật được lịch từ máy chủ. Tôi vẫn giữ dữ liệu lịch đã lưu.'
+                    success = False
+            self._ensure_current_request()
+            result.update(success=success, response_text=message)
+            await self.ai_speak(message)
+
         elif action == "GET_CALENDAR":
             query_str = user_text or result.get("query") or ""
             loop = asyncio.get_running_loop()

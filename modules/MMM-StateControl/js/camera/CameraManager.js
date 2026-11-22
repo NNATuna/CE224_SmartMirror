@@ -14,6 +14,7 @@ class CameraManager {
 
         // DOM Elements
         this.overlayEl = null;
+        this.imageAreaEl = null;
         this.videoEl = null;
         this.modeBadgeIcon = null;
         this.modeBadgeText = null;
@@ -34,7 +35,9 @@ class CameraManager {
         overlay.className = "nlu-fullscreen-camera-overlay";
         overlay.style.display = "none";
         overlay.innerHTML = `
-            <video id="nlu-camera-video" class="camera-preview-video" autoplay playsinline muted></video>
+            <div id="nlu-camera-image-area" class="camera-image-area">
+                <video id="nlu-camera-video" class="camera-preview-video" autoplay playsinline muted></video>
+            </div>
             
             <!-- Viewfinder HUD Khung Ngắm Sci-Fi -->
             <div class="camera-hud-viewfinder">
@@ -85,6 +88,7 @@ class CameraManager {
             </div>
         `;
         this.overlayEl = overlay;
+        this.imageAreaEl = overlay.querySelector("#nlu-camera-image-area");
         this.videoEl = overlay.querySelector("#nlu-camera-video");
         this.modeBadgeIcon = overlay.querySelector("#nlu-camera-mode-icon");
         this.modeBadgeText = overlay.querySelector("#nlu-camera-mode-text");
@@ -114,6 +118,7 @@ class CameraManager {
         const overlay = document.getElementById("nlu-fullscreen-camera-overlay");
         if (overlay) {
             this.overlayEl = overlay;
+            this.imageAreaEl = document.getElementById("nlu-camera-image-area");
             this.videoEl = document.getElementById("nlu-camera-video");
             this.modeBadgeIcon = document.getElementById("nlu-camera-mode-icon");
             this.modeBadgeText = document.getElementById("nlu-camera-mode-text");
@@ -143,7 +148,8 @@ class CameraManager {
             this.setMode(mode);
             const cancelled = new Promise((resolve) => { this._cancelPreview = () => resolve(null); });
             const acquiring = navigator.mediaDevices.getUserMedia({
-                video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false
+                video: { width: { ideal: 1920 }, height: { ideal: 1080 },
+                    frameRate: { ideal: 30, max: 30 } }, audio: false
             }).then((result) => {
                 if (abandoned || generation !== this._generation) {
                     result.getTracks().forEach((track) => track.stop());
@@ -176,6 +182,9 @@ class CameraManager {
             });
             const playing = this.videoEl.play().then(() => ready).catch(() => false);
             if (!await Promise.race([playing, cancelled]) || generation !== this._generation) return false;
+            if (this.imageAreaEl) {
+                this.imageAreaEl.style.setProperty("--camera-aspect", this.videoEl.videoWidth / this.videoEl.videoHeight);
+            }
             this._cancelPreview = null;
             this.isActive = true;
             if (this.overlayEl) {
@@ -202,6 +211,7 @@ class CameraManager {
      * @param {"photo"|"vision"} mode
      */
     setMode(mode) {
+        if (this.overlayEl && this.overlayEl.dataset) this.overlayEl.dataset.cameraMode = mode;
         if (mode === "photo") {
             if (this.modeBadgeIcon) this.modeBadgeIcon.textContent = "📸";
             if (this.modeBadgeText) this.modeBadgeText.textContent = "GƯƠNG SOI CHỤP ẢNH • TẠO DÁNG";
@@ -255,7 +265,7 @@ class CameraManager {
     }
 
     /**
-     * Chụp frame từ luồng video đang chạy và lật gương (Mirror reflection)
+     * Chụp đúng phần video đang hiển thị và lật gương (Mirror reflection)
      * @returns {string|null} JPEG Base64 Data URL
      */
     captureFrame() {
@@ -276,13 +286,39 @@ class CameraManager {
         ctx.scale(-1, 1);
         ctx.drawImage(this.videoEl, 0, 0, canvas.width, canvas.height);
 
-        return canvas.toDataURL("image/jpeg", 0.92);
+        return canvas.toDataURL("image/jpeg", 0.95);
+    }
+
+    gestureViewId() {
+        const video = this.videoEl;
+        return video ? `${video.videoWidth}x${video.videoHeight}:${video.clientWidth}x${video.clientHeight}` : "";
+    }
+
+    captureGestureFrame() {
+        const video = this.videoEl;
+        if (!this.isActive || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight
+            || !video.clientWidth || !video.clientHeight || this._gestureVideoTime === video.currentTime) return null;
+        this._gestureVideoTime = video.currentTime;
+        // The image area contains the complete camera frame, including on a
+        // portrait display. Gesture coordinates never include the empty bars.
+        const canvas = this._gestureCanvas || (this._gestureCanvas = document.createElement("canvas"));
+        const ratio = Math.min(1, 640 / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.max(32, Math.round(video.videoWidth * ratio));
+        canvas.height = Math.max(32, Math.round(video.videoHeight * ratio));
+        const ctx = canvas.getContext("2d");
+        ctx.translate(canvas.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, video.videoWidth, video.videoHeight, 0, 0, canvas.width, canvas.height);
+        return { data_url: canvas.toDataURL("image/jpeg", 0.8), view_id: this.gestureViewId() };
     }
 
     /**
      * Tắt live stream và đóng camera preview
      */
     stopPreview() {
+        if (this.onPreviewStopped) this.onPreviewStopped();
+        this._gestureVideoTime = null;
+        this._gestureCanvas = null;
         this._generation++;
         if (this._cancelPreview) this._cancelPreview();
         this._cancelPreview = null;

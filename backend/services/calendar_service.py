@@ -171,5 +171,9 @@ def get_calendar_service():
     global _calendar_service_instance
     with _calendar_lock:
         if _calendar_service_instance is None:
-            _calendar_service_instance = CalendarService()
+            if os.getenv('DASHBOARD_SERVER_URL', '').strip():
+                from backend.services.dashboard_calendar import DashboardCalendar
+                _calendar_service_instance = DashboardCalendar()
+            else:
+                _calendar_service_instance = CalendarService()
     return _calendar_service_instance

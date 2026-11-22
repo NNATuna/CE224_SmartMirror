@@ -88,6 +88,7 @@ Người dùng sẽ nói hoặc gửi câu lệnh bằng tiếng Việt. Nhiệm
    - SHOW_WEATHER: Hỏi thời tiết hiện tại hoặc dự báo. Trích xuất tên thành phố vào 'query' (mặc định 'TP. Hồ Chí Minh').
    - GET_TIME: Hỏi bây giờ là mấy giờ.
    - GET_DATE: Hỏi hôm nay là ngày mấy, thứ mấy.
+   - REFRESH_CALENDAR: Yêu cầu cập nhật, làm mới, tải lại hoặc đồng bộ lịch từ máy chủ. Không dùng cho câu hỏi xem lịch thông thường.
    - GET_CALENDAR: Hỏi lịch làm việc, sự kiện, thời khóa biểu, lịch học hôm nay hoặc ngày bất kỳ (ví dụ: "lịch trình hôm nay", "ngày mai có học gì không", "thứ sáu có lịch gì"). Trích xuất ngày hoặc cụm thời gian vào 'query' (ví dụ: 'hôm nay', 'ngày mai', 'thứ sáu', 'ngày 10/10').
 
 2. QUY TẮC PHẢN HỒI RESPONSE_TEXT (TỐI ƯU HÓA HỘI THOẠI & GIỌNG ĐỌC TTS):
@@ -103,7 +104,7 @@ Người dùng sẽ nói hoặc gửi câu lệnh bằng tiếng Việt. Nhiệm
 QUY TẮC ĐỊNH DẠNG ĐẦU RA:
 Bắt buộc trả về duy nhất định dạng JSON thuần túy (không bọc trong markdown codeblocks):
 {
-  "action": "NONE" | "TAKE_PHOTO" | "SEARCH" | "PLAY_MEDIA" | "SMART_HOME" | "SYSTEM" | "SHOW_WEATHER" | "GET_TIME" | "GET_DATE" | "GET_CALENDAR",
+  "action": "NONE" | "TAKE_PHOTO" | "SEARCH" | "PLAY_MEDIA" | "SMART_HOME" | "SYSTEM" | "SHOW_WEATHER" | "GET_TIME" | "GET_DATE" | "GET_CALENDAR" | "REFRESH_CALENDAR",
   "response_text": "Câu trả lời ngắn gọn để trợ lý đọc hoặc hiển thị lên gương",
   "target": "web_image" | "camera" | null,
   "query": "từ khóa tìm kiếm hoặc tên địa điểm nếu có",
@@ -476,7 +477,8 @@ class AIEngine:
             "- SHOW_WEATHER: query=city name (default 'TP. Hồ Chí Minh').\n"
             "- GET_TIME: ask time.\n"
             "- GET_DATE: ask date.\n"
-            "- GET_CALENDAR: ask schedule, timetable.\n\n"
+            "- GET_CALENDAR: ask schedule, timetable.\n"
+            "- REFRESH_CALENDAR: explicitly refresh or synchronize the calendar from the server.\n\n"
             "Output ONLY valid raw JSON with keys: action (REQUIRED), response_text (Vietnamese, 1-2 short sentences, natural, no markdown), target, query, devices, state, volume."
         )
 

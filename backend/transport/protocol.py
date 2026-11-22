@@ -7,9 +7,9 @@ from collections import deque
 VERSION = 1
 ACTIONS = {'MEDIA_PLAYBACK', 'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
            'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO', 'TRIGGER_BACKEND_VISION', 'CLIENT_VISION_FRAME',
-           'STOP_SPEAKING', 'INTERRUPT', 'STOP_TTS', 'PING', 'UI_APPLIED'}
+           'STOP_SPEAKING', 'INTERRUPT', 'STOP_TTS', 'PING', 'UI_APPLIED', 'PHOTO_GESTURE_FRAME'}
 PHOTO_ACTIONS = {'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
-                 'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO'}
+                 'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO', 'PHOTO_GESTURE_FRAME'}
 
 class ProtocolError(ValueError):
     pass
@@ -32,6 +32,14 @@ def validate_command(data):
         raise ProtocolError('invalid_preview_status')
     if action in PHOTO_ACTIONS and not data.get('photo_session_id'):
         raise ProtocolError('missing_photo_session')
+    if action == 'PHOTO_GESTURE_FRAME':
+        if type(data.get('frame_id')) is not int or not 0 <= data['frame_id'] < 2**53:
+            raise ProtocolError('invalid_frame_id')
+        if not isinstance(data.get('view_id'), str) or not 1 <= len(data['view_id']) <= 80:
+            raise ProtocolError('invalid_view_id')
+        value = data.get('data_url')
+        if not isinstance(value, str) or len(value) > 384 * 1024 or not value.startswith('data:image/jpeg;base64,'):
+            raise ProtocolError('invalid_gesture_frame')
     if action == 'MEDIA_PLAYBACK':
         if data.get('state') not in ('loading', 'playing', 'paused', 'error', 'ended', 'stopped', 'waiting', 'buffering'):
             raise ProtocolError('invalid_media_state')
@@ -43,7 +51,7 @@ def validate_command(data):
             raise ProtocolError('invalid_image')
     return data
 
-def decode_image(data_url):
+def decode_image(data_url, max_pixels=12_000_000):
     from PIL import Image
     if not isinstance(data_url, str) or not data_url.startswith(('data:image/jpeg;base64,', 'data:image/png;base64,')):
         raise ProtocolError('invalid_image_type')
@@ -55,7 +63,7 @@ def decode_image(data_url):
         if not raw or len(raw) > 4 * 1024 * 1024:
             raise ValueError()
         with Image.open(io.BytesIO(raw)) as image:
-            if image.format not in ('JPEG', 'PNG') or image.width * image.height > 12_000_000:
+            if image.format not in ('JPEG', 'PNG') or image.width * image.height > max_pixels:
                 raise ValueError()
             expected = 'JPEG' if data_url.startswith('data:image/jpeg') else 'PNG'
             if image.format != expected:

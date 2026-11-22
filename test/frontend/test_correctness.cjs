@@ -75,6 +75,31 @@ test('ended track and failed playback do not report successful preview', async (
     assert.equal(await b.startPreview(), false);
 });
 
+test('saved photos retain the entire sensor frame after screen orientation changes', () => {
+    const { camera, context } = cameraHarness(null);
+    const draw = mock.fn();
+    const flip = mock.fn();
+    const canvas = { getContext: () => ({ translate() {}, scale: flip, drawImage: draw }),
+        toDataURL: mock.fn(() => 'data:image/jpeg;base64,photo') };
+    context.document.createElement = () => canvas;
+    for (const [sourceWidth, sourceHeight, viewWidth, viewHeight] of [
+        [1280, 720, 720, 1280],
+        [1280, 720, 1280, 720],
+        [1280, 720, 720, 720],
+        [720, 1280, 1280, 720],
+        [1280, 720, 0, 0]
+    ]) {
+        Object.assign(camera.videoEl, { videoWidth: sourceWidth, videoHeight: sourceHeight,
+            clientWidth: viewWidth, clientHeight: viewHeight });
+        assert.equal(camera.captureFrame(), 'data:image/jpeg;base64,photo');
+        assert.equal(canvas.width, sourceWidth);
+        assert.equal(canvas.height, sourceHeight);
+        assert.deepEqual(Array.from(draw.mock.calls.at(-1).arguments.slice(1)), [0, 0, sourceWidth, sourceHeight]);
+        assert.deepEqual(Array.from(flip.mock.calls.at(-1).arguments), [-1, 1]);
+    }
+    assert.deepEqual(Array.from(canvas.toDataURL.mock.calls.at(-1).arguments), ['image/jpeg', .95]);
+});
+
 function uiHarness() {
     let definition;
     let interval;

@@ -120,7 +120,13 @@ class PhotoHTTPServerMixin:
             except ImportError:
                 rss = None
             runtime = {'backend_cpu_seconds': time.process_time(), 'backend_peak_rss_bytes': rss}
+            agent = getattr(self, '_dashboard_agent', None)
+            dashboard = {'enabled': agent is not None,
+                         'last_success': agent.last_success if agent else None,
+                         'last_error': agent.last_error if agent else None,
+                         'calendar_revision': agent.calendar.revision if agent else None}
             return web.json_response({'runtime': runtime, 'capabilities': Metrics.capabilities(self),
+                                      'system': getattr(self, '_system_snapshot', None), 'dashboard': dashboard,
                                       'metrics': self.metrics.summary(), 'io': stats.snapshot()})
         app.router.add_get('/health', health)
         app.router.add_get('/', gallery)

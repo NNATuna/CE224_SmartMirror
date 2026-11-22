@@ -43,6 +43,13 @@ BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SCREENSHOT_DIR = os.path.join(BASE_DIR, "screen_shot")
 os.makedirs(SCREENSHOT_DIR, exist_ok=True)
 
+def configure_capture(cap):
+    """Select MJPEG before resolution: this webcam only offers Full HD in MJPEG."""
+    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)
+    cap.set(cv2.CAP_PROP_FPS, 30)
+
 class CameraService:
     """
     Quản lý Camera / Webcam chụp ảnh độ nét cao.
@@ -68,17 +75,13 @@ class CameraService:
             try:
                 if os.name != "nt":
                     cap = cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
-                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
                 else:
                     cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
                 if not cap.isOpened():
+                    cap.release()
                     cap = cv2.VideoCapture(self.camera_index)
-                    cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-                    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
                 if cap.isOpened():
+                    configure_capture(cap)
                     ret, _ = cap.read()
                     cap.release()
                     return bool(ret)
@@ -125,9 +128,6 @@ class CameraService:
             # Trên Linux Pi 5 ưu tiên backend V4L2 với MJPG nén, trên Windows dùng DSHOW hoặc Default
             if os.name != "nt":
                 cap = cv2.VideoCapture(self.camera_index, cv2.CAP_V4L2)
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
             else:
                 cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)
 
@@ -135,9 +135,6 @@ class CameraService:
                 cap.release()
                 # Fallback sang mở mặc định
                 cap = cv2.VideoCapture(self.camera_index)
-                cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
-                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-                cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*'MJPG'))
 
             if not cap.isOpened():
                 cap.release()
@@ -149,6 +146,7 @@ class CameraService:
                 }
 
             try:
+                configure_capture(cap)
                 # Đọc vài frame khởi động để cảm biến cân bằng sáng
                 for _ in range(warmup_frames):
                     cap.read()
@@ -167,7 +165,7 @@ class CameraService:
                 filename = f"{prefix}_{timestamp}_{uuid4().hex}.jpg"
                 filepath = os.path.join(SCREENSHOT_DIR, filename)
 
-                if save and not cv2.imwrite(filepath, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 92]):
+                if save and not cv2.imwrite(filepath, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
                     raise OSError('Image write failed')
                 if save:
                     print(f"[📷 Camera] Đã lưu ảnh: screen_shot/{filename}")
@@ -175,7 +173,7 @@ class CameraService:
                     print('[📷 Camera] Đã chụp khung hình, chưa lưu ảnh.')
 
                 # Chuyển đổi khung hình sang Base64 Data URL
-                success, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+                success, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
                 if success:
                     b64_str = base64.b64encode(buffer).decode("utf-8")
                     data_url = f"data:image/jpeg;base64,{b64_str}"

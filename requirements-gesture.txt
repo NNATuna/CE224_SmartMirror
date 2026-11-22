@@ -1,0 +1,4 @@
+# MediaPipe palm + hand landmarks ONNX CPU; no MediaPipe/TensorFlow Python package.
+-r requirements-core.txt
+opencv-python-headless>=4.8
+onnxruntime>=1.17,<2

@@ -78,7 +78,8 @@ class PhotoPreview {
      * @param {string|null} filename Tên file đã lưu
      * @param {string|null} photoUrl URL tải ảnh qua mạng WiFi nội bộ (để tạo QR Code)
      */
-    showCaptured(imageUrl, filename = null, photoUrl = null, qrUrl = null) {
+    showCaptured(imageUrl, filename = null, photoUrl = null, qrUrl = null, sharing = {}) {
+        clearTimeout(this._shareExpiryTimer);
         if (!this.popupEl) return;
 
         if (this.countdownBox) {
@@ -122,6 +123,28 @@ class PhotoPreview {
         }
 
         this.popupEl.classList.add("visible");
+        if (sharing.share_status) this.updateSharing(sharing);
+    }
+
+    updateSharing(data) {
+        clearTimeout(this._shareExpiryTimer);
+        if (!this.qrWrapper) return;
+        this.qrWrapper.style.display = "flex";
+        const expires = Date.parse(data.share_expires_at || "");
+        const available = data.share_status === "available" && Number.isFinite(expires) && expires > Date.now();
+        this.currentPhotoUrl = available ? data.photo_url : null;
+        if (this.qrImg) {
+            this.qrImg.src = available ? (data.qr_url || "") : "";
+            this.qrImg.style.display = available && data.qr_url ? "block" : "none";
+        }
+        if (this.qrUrlText) {
+            this.qrUrlText.textContent = available
+                ? "Tải bằng Wi-Fi hoặc 4G/5G · Hết hạn lúc " + new Date(expires).toLocaleTimeString("vi-VN")
+                : data.share_status === "uploading" ? "Đang tải ảnh lên để tạo QR…"
+                : data.share_status === "available" || data.share_status === "expired" ? "Liên kết đã hết hạn"
+                : "Chưa chia sẻ được ảnh · ảnh vẫn được lưu trên gương";
+        }
+        if (available) this._shareExpiryTimer = setTimeout(() => this.updateSharing({ share_status: "expired" }), expires - Date.now());
     }
 
     hide() {

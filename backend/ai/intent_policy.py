@@ -5,7 +5,7 @@ import random
 from backend.utils.text import _remove_vietnamese_accents
 
 ACTIONS = {'NONE', 'COUNTDOWN_HOLIDAY', 'TAKE_PHOTO', 'CANCEL_PHOTO', 'SEARCH',
-           'PLAY_MEDIA', 'SMART_HOME', 'SYSTEM', 'SHOW_WEATHER', 'GET_TIME', 'GET_DATE', 'GET_CALENDAR'}
+           'PLAY_MEDIA', 'SMART_HOME', 'SYSTEM', 'SHOW_WEATHER', 'GET_TIME', 'GET_DATE', 'GET_CALENDAR', 'REFRESH_CALENDAR'}
 OFFLINE_JOKES = ["Vợ nhắn cho chồng: 'Anh đi làm về ghé chợ mua 1 ký tôm, nếu thấy có trứng thì mua 2 ký nhé!' "
  "Chồng mua về 2 ký tôm. Vợ thắc mắc sao mua nhiều vậy, chồng hớn hở đáp: 'Vì con nào cũng có "
  "trứng em à!'",
@@ -20,7 +20,7 @@ OFFLINE_JOKES = ["Vợ nhắn cho chồng: 'Anh đi làm về ghé chợ mua 1 k
  "Trong giờ kiểm tra, Tèo nhìn bài bạn. Thầy giáo nhắc: 'Tèo, sao em cứ nhìn bài bạn thế?' Tèo gãi "
  "đầu: 'Dạ thưa thầy, em kiểm tra xem bạn có chép sai giống em không thôi ạ!'"]
 
-CONTROL = {'TAKE_PHOTO', 'PLAY_MEDIA', 'SMART_HOME', 'SYSTEM', 'SEARCH'}
+CONTROL = {'TAKE_PHOTO', 'PLAY_MEDIA', 'SMART_HOME', 'SYSTEM', 'SEARCH', 'REFRESH_CALENDAR'}
 
 
 def normalized(text):
@@ -28,7 +28,7 @@ def normalized(text):
 
 
 def is_negated(text):
-    return bool(re.search(r'\b(dung|khong|khoi)\s+(?:(?:can|nen|duoc|muon)\s+)?(?:bat|mo|tat|dong|khoa|tang|giam|chup|phat|nghe|tim|ke|noi)\b|^(?:toi )?(?:khong muon|dung|khoi)\b', normalized(text)))
+    return bool(re.search(r'\b(dung|khong|khoi)\s+(?:(?:can|nen|duoc|muon)\s+)?(?:bat|mo|tat|dong|khoa|tang|giam|chup|phat|nghe|tim|ke|noi|cap nhat|lam moi|dong bo|tai lai)\b|^(?:toi )?(?:khong muon|dung|khoi)\b', normalized(text)))
 
 
 def safe_reply(text='Tôi chưa hiểu rõ yêu cầu. Bạn nói cụ thể hơn nhé.'):
@@ -119,6 +119,8 @@ def fast_intent(text, previous=None):
     if is_negated(t):
         # Never turn a negated or ambiguous command into an opposite physical action.
         return safe_reply('Tôi sẽ không thực hiện thao tác đó.')
+    if re.fullmatch(r'(?:cap nhat|lam moi|dong bo|tai lai|refresh) (?:lai )?(?:lich(?: hoc| trinh| lam viec| ca nhan)?|thoi khoa bieu)(?: moi nhat)?', t):
+        return {'action': 'REFRESH_CALENDAR', 'response_text': ''}
     if re.fullmatch(r'(?:bay gio |hien tai )?(?:la )?(?:may gio(?: roi)?|xem gio)|gio roi', t):
         return {'action': 'GET_TIME', 'response_text': ''}
     if re.match(r'^(?:xem )?lich(?:\s|$)', t) or re.search(r'\b(lich (hoc|trinh|lam viec)|thoi khoa bieu|tiet hoc|thoi gian hoc)\b', t) or re.fullmatch(r'(?:hom nay|ngay mai|thu .+) (?:co )?hoc (?:gi|khong)', t):

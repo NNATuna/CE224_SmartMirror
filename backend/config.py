@@ -29,6 +29,12 @@ class Settings:
 
     @classmethod
     def from_env(cls, host=None):
+        from backend.services.dashboard_agent import DashboardSettings
+        from backend.services.photo_sharing import validate_r2
+        DashboardSettings.from_env()
+        validate_r2()
+        from backend.services.palm_detector import GestureSettings
+        GestureSettings.from_env()
         host = host or os.getenv('BACKEND_HOST', '127.0.0.1')
         http_host = os.getenv('PHOTO_HTTP_HOST', '127.0.0.1')
         token = os.getenv('BACKEND_TOKEN', '')

@@ -7,6 +7,16 @@ class LifecycleMixin:
     def start_background_services(self):
         self._background_tasks = [asyncio.create_task(self._microphone_watchdog()),
                                   asyncio.create_task(self._cache_maintenance())]
+        from backend.services.dashboard_agent import DashboardAgent, DashboardSettings
+        settings = DashboardSettings.from_env()
+        if settings:
+            from backend.services.calendar_service import get_calendar_service
+            self._dashboard_agent = DashboardAgent(self, settings, get_calendar_service())
+            self._background_tasks.append(asyncio.create_task(self._dashboard_agent.run()))
+        from backend.services.photo_sharing import r2_enabled, PhotoShareWorker
+        if r2_enabled():
+            self._photo_share_worker = PhotoShareWorker(self)
+            self._background_tasks.append(asyncio.create_task(self._photo_share_worker.run()))
 
     async def _microphone_watchdog(self):
         backoff = 1
@@ -64,6 +74,7 @@ class LifecycleMixin:
         for fn, key in ((self.stop_real_mic, 'mic.lifecycle'),
                         (getattr(self.tts, 'shutdown', None), 'tts.lifecycle'),
                         (getattr(self.camera, 'release', None), 'camera'),
+                        (getattr(getattr(self, '_palm_detector', None), 'close', None), 'photo.gesture'),
                         (getattr(getattr(self, 'ai', None), 'close', None), 'ai.lifecycle'),
                         (getattr(getattr(self, 'stt_engine', None), 'close', None), 'stt.lifecycle'),
                         (getattr(self.display, 'turn_on', None), 'display')):

@@ -1,0 +1,36 @@
+{
+  "board": "Raspberry Pi 5 Model B Rev 1.0",
+  "platform": "Linux-6.18.50+rpt-rpi-2712-aarch64-with-glibc2.41",
+  "python": "3.13.5",
+  "onnxruntime": "1.31.0",
+  "engine": "MediaPipePalmDetector",
+  "providers": [
+    "CPUExecutionProvider"
+  ],
+  "model": "models/gesture/palm_detection_mediapipe_2023feb.onnx",
+  "model_bytes": 8005355,
+  "model_files": [
+    "palm_detection_mediapipe_2023feb.onnx",
+    "handpose_estimation_mediapipe_2023feb.onnx"
+  ],
+  "threads": 1,
+  "image_size": [
+    640,
+    340
+  ],
+  "input": "local image",
+  "iterations": 100,
+  "cold_load_and_first_frame_ms": 226.916,
+  "jpeg_validate_preprocess_infer_decode_ms": {
+    "mean": 119.55,
+    "p50": 119.594,
+    "p95": 121.468,
+    "max": 127.237
+  },
+  "process_cpu_seconds": 13.02,
+  "wall_seconds": 11.955,
+  "estimated_one_core_percent_at_configured_rate": 65.1,
+  "peak_rss_mib": 131.95,
+  "peak_rss_increase_since_before_detector_mib": 61.06,
+  "limitations": "No camera, Electron, WebSocket, concurrent STT or end-to-end accuracy measurement."
+}

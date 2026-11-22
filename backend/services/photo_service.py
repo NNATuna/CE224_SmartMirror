@@ -9,6 +9,7 @@ import tempfile
 from uuid import uuid4
 from backend.controllers.request_session import current_request
 from backend.services.photo_session import PhotoSession
+from backend.services.photo_gesture import PhotoGestureMixin
 from backend.transport.protocol import decode_image
 from backend.utils.dates import local_now
 from backend.utils.execution import run_blocking, current_deadline, setting
@@ -17,7 +18,7 @@ import os
 from backend.hardware.camera_service import SCREENSHOT_DIR
 
 
-class PhotoServiceMixin:
+class PhotoServiceMixin(PhotoGestureMixin):
     """Photo sessions, capture payloads, QR images and camera vision."""
 
     def photo_base_url(self):
@@ -118,12 +119,14 @@ class PhotoServiceMixin:
         if not self._photo_current(session):
             return False
         session.state = state
+        session.reset_gesture()
         self.photo_mode_active = state not in ('completed', 'failed', 'cancelled')
         await self.broadcast({'action': 'PHOTO_STATE', 'photo_session_id': session.session_id,
                               'owner_client_id': session.owner_id, 'photo_state': state})
         return True
 
     def _finish_photo_resources(self, session):
+        session.reset_gesture()
         if session.timeout_task and session.timeout_task is not asyncio.current_task():
             session.timeout_task.cancel()
         if getattr(self, '_photo_session', None) is not session:
@@ -154,6 +157,9 @@ class PhotoServiceMixin:
         if session.state == 'completed' and session.filename:
             payload = self._build_photo_payload(session.filename, '')
             payload['image_url'] = payload['raw_photo_url']
+            from backend.services.photo_sharing import r2_enabled
+            if r2_enabled():
+                payload.update(session.share_result or {'photo_url': None, 'qr_url': None, 'share_status': 'uploading'})
             result['result'] = payload
         return result
 
@@ -171,6 +177,7 @@ class PhotoServiceMixin:
             self.mic.start_photo_mode(timeout_sec=60.)
         await self.broadcast({'action': 'OPEN_PHOTO_PREVIEW', 'photo_session_id': session.session_id,
                               'owner_client_id': owner, 'photo_state': 'opening',
+                              'gesture': session.gesture_settings.public(),
                               'response_text': 'Đang mở camera. Nói chụp ảnh khi sẵn sàng hoặc hủy để thoát.'})
         if not self._photo_current(session):
             return
@@ -300,10 +307,20 @@ class PhotoServiceMixin:
             if not self._photo_current(session):
                 return
             payload = self._build_photo_payload(filename, data_url)
+            from backend.services.photo_sharing import r2_enabled
+            if r2_enabled():
+                payload.update(photo_url=None, qr_url=None, share_status='uploading')
+                session.share_result = {'photo_url': None, 'qr_url': None, 'share_status': 'uploading'}
             await self._photo_state(session, 'completed')
             self._finish_photo_resources(session)
             await self.broadcast({**payload, 'photo_session_id': session.session_id,
                                   'photo_state': 'completed', 'status': 'available'})
+            if r2_enabled():
+                worker = getattr(self, '_photo_share_worker', None)
+                if not worker or not worker.enqueue(session, filepath):
+                    session.share_result = {'photo_url': None, 'qr_url': None, 'share_status': 'failed'}
+                    await self.broadcast({'action': 'PHOTO_SHARE_READY', 'photo_session_id': session.session_id,
+                                          **session.share_result})
         except asyncio.CancelledError:
             raise
         except Exception:

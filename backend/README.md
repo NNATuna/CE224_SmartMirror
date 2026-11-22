@@ -17,6 +17,7 @@ from backend.mirror_server import MirrorBackend
 | `transport/websocket_server.py` | Kết nối client, nhận sự kiện, broadcast, khởi động/dừng server |
 | `transport/http_server.py` | HTTP ảnh, gallery và proxy nhạc |
 | `services/photo_service.py` | Phiên chụp, đếm ngược, QR, payload ảnh và quét camera |
+| `services/photo_gesture.py`, `services/palm_detector.py`, `services/mediapipe_gesture.py` | Nhận bàn tay và 21 khớp bằng MediaPipe ONNX CPU, giữ vùng giữa/rìa để chụp/hủy |
 | `services/media_service.py` | Tìm nhạc local, trích xuất/tải nhạc, cache metadata và lệnh phát |
 | `services/weather_service.py` | Địa điểm, dữ liệu thời tiết và câu trả lời |
 | `services/image_search_service.py` | Tìm/xác thực ảnh web và bổ sung thẻ tri thức |
@@ -42,6 +43,24 @@ Khi cần mock dependency trong kiểm thử, patch tại module sử dụng dep
 (ví dụ `backend.controllers.microphone_controller.RealMicrophone`).
 
 ## Kiểm tra hồi quy không dùng phần cứng/API
+
+Chụp ảnh hỗ trợ bàn tay xòe giữ 3 giây ở vùng giữa để xác nhận chụp, hoặc ở
+vùng rìa để hủy. Dùng lại luồng camera frontend, không mở thêm camera. Mặc định
+dùng MediaPipe Palm + Hand Landmark ONNX của OpenCV Zoo; ảnh giữ tỷ lệ, cạnh dài
+tối đa 640 px. Tay xòe được xác nhận từ 21 khớp. Model ONNX đã kèm repo; cài
+`requirements-gesture.txt` nếu chưa có OpenCV/ONNX Runtime. Cấu hình
+`PHOTO_GESTURE_*` trong `.env.example`. Confidence mặc định 0,60. Điều kiện
+duỗi ngón được nới nhẹ nhưng vẫn yêu cầu đủ năm ngón và giữ liên tục 3 giây.
+Box bất thường bị lọc và cần 3 frame ổn định trước khi tính thời gian giữ.
+Mô tả model hiện tại nằm ở [NOTICE-MEDIAPIPE](../models/gesture/NOTICE-MEDIAPIPE.md).
+Bộ test camera dùng
+`.MMenv/bin/python scripts/test_palm_camera.py`, xem `http://127.0.0.1:8090`
+qua SSH tunnel. Camera luôn giữ trọn khung ngang: màn hình dọc chừa khoảng
+đen trên/dưới, màn hình ngang cùng tỷ lệ sẽ phủ hết. Ảnh lưu giữ nguyên khung
+camera, không xoay hoặc cắt hai bên. HUD và vùng chụp/hủy bám đúng vùng ảnh,
+không tính khoảng đen. Viewer vẽ tất cả bàn tay,
+21 điểm khớp và box xanh cho tay xòe, vàng cho tay khác. Confidence là độ tin cậy
+có bàn tay; nhận tay xòe dùng góc khớp, không phải classifier học riêng.
 
 Chạy tại thư mục gốc dự án, trong môi trường đã cài dependencies backend:
 
@@ -113,3 +132,32 @@ Tra cứu nhạc đã chuyển sang xếp hạng tên rút gọn/lỗi gõ nhẹ
 ngắn/hát chung và giữ nguyên thông tin phiên bản. Bản local thiếu ca sĩ có thể
 được mở với thông báo chưa xác nhận nghệ sĩ. Online xét metadata 10 kết quả rồi
 mới lấy một nguồn audio. Xem [báo cáo tìm nhạc linh hoạt](../reports/2026-11-18-flexible-music-search.md).
+
+## Dashboard cá nhân trên PC
+
+Xem [báo cáo bàn giao PC–Pi](../reports/2026-11-21-dashboard-pc-pi-handoff.md)
+để biết phạm vi dashboard, hợp đồng API v1 và cấu hình Pi. Đồng bộ outbound mặc
+định tắt cho đến khi có `DASHBOARD_SERVER_URL`. Worker chia sẻ ảnh R2 độc lập
+dashboard; cài `requirements-photo-share.txt` và cấu hình khóa trước khi bật.
+
+### Dashboard telemetry and calendar refresh
+
+`DASHBOARD_SYNC_INTERVAL=1` sends telemetry approximately once per second on a
+healthy connection (slow requests are not queued). `DASHBOARD_CALENDAR_INTERVAL=60`
+checks the PC calendar at startup and every 60 seconds after a successful check.
+Normal calendar questions use the local replica. “Cập nhật lịch”, “làm mới lịch”,
+“đồng bộ lịch”, and “tải lại lịch” force a check immediately; failures preserve cache.
+These commands synchronize the PC's current calendar; they do not themselves force
+PC upstream iCal feeds to refresh.
+
+The exchange request adds boolean `calendar.check_updates`. PC servers must return
+`calendar_bundle: null` when false; when true, compare `applied_revision` and
+`applied_sha256` and return the bundle only if needed. Continue recording telemetry
+and ACK on every exchange, including when this flag is false. Treat a missing flag
+as true for older Pi clients. Older servers that ignore the flag may still transfer
+calendar data every second; the Pi ignores unsolicited bundles between checks, but
+this does not save bandwidth until the server implements the flag. Allow the new
+field in strict request schemas and accommodate one telemetry request per second.
+
+Restart the Pi backend after changing `.env`. No hardware/service restart is
+performed automatically by this change.

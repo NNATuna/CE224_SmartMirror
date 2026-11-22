@@ -58,6 +58,7 @@ Temporary Items
 /modules/*
 !/modules/.gitkeep
 !/modules/MMM-StateControl/
+!/modules/MMM-DashboardCalendar/
 /modules/MMM-StateControl/music/*
 !/modules/MMM-StateControl/music/.gitkeep
 

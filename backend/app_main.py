@@ -66,6 +66,8 @@ def detect_hardware(cam_index: int = 0, mic_index: Optional[int] = None) -> Tupl
             cap = cv2.VideoCapture(cam_index)
 
         if cap.isOpened():
+            from backend.hardware.camera_service import configure_capture
+            configure_capture(cap)
             w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             cam_info = f"#{cam_index} OpenCV Camera ({w}x{h})"

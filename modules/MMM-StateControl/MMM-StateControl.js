@@ -38,6 +38,7 @@ Module.register("MMM-StateControl", {
     // Sub-components & Helpers
     audioSynth: null,
     cameraMgr: null,
+    photoGesture: null,
     socketClient: null,
     stateMgr: null,
     chatBubble: null,
@@ -85,6 +86,7 @@ Module.register("MMM-StateControl", {
             resolve("js/audio/SiriWaveVisualizer.js"),
             resolve("js/audio/AudioSynthesizer.js"),
             resolve("js/camera/CameraManager.js"),
+            resolve("js/camera/PhotoGestureController.js"),
             resolve("js/core/SocketClient.js"),
             resolve("js/core/StateManager.js"),
             resolve("js/components/ChatBubble.js"),
@@ -180,6 +182,7 @@ Module.register("MMM-StateControl", {
                 self._photoSessionId = null;
             },
             onState: (stateNum, text, subState, data) => {
+                if (data.calendar) self.sendNotification("MIRROR_CALENDAR_SYNC", data.calendar);
                 if (data.smart_home) self.smartHome.update(data.smart_home);
                 if (data.media) self.mediaPlayer.restoreSnapshot(data.media);
                 if (data.photo) {
@@ -187,7 +190,7 @@ Module.register("MMM-StateControl", {
                     self._photoState = data.photo.photo_state;
                     if (data.photo.result) {
                         const photo = data.photo.result;
-                        self.photoPreview.showCaptured(photo.image_url, photo.filename, photo.photo_url, photo.qr_url);
+                        self.photoPreview.showCaptured(photo.image_url, photo.filename, photo.photo_url, photo.qr_url, photo);
                     }
                 }
                 if (data.speech_id !== undefined) self._activeSpeechId = data.speech_id;
@@ -273,6 +276,10 @@ Module.register("MMM-StateControl", {
      */
     handleNluAction: function (data) {
         const action = (data.action || "").toUpperCase();
+        if (action === "CALENDAR_SYNC") {
+            this.sendNotification("MIRROR_CALENDAR_SYNC", data.calendar);
+            return;
+        }
         if (action === 'REQUEST_FAILED') {
             this._ttsSpeaking = false;
             this._activeSpeechId = null;
@@ -289,11 +296,23 @@ Module.register("MMM-StateControl", {
             this._photoState = "opening";
             if (data.owner_client_id && data.owner_client_id !== this.socketClient.clientId) return;
         }
-        if (["START_PHOTO_COUNTDOWN", "PHOTO_STATE", "PHOTO_CAPTURED", "PHOTO_FAILED", "CANCEL_PHOTO"].includes(action)
+        if (["START_PHOTO_COUNTDOWN", "PHOTO_STATE", "PHOTO_CAPTURED", "PHOTO_FAILED", "CANCEL_PHOTO", "PHOTO_SHARE_READY"].includes(action)
             && data.photo_session_id && data.photo_session_id !== this._photoSessionId) return;
         if (action === "START_PHOTO_COUNTDOWN" && data.owner_client_id !== this.socketClient.clientId) return;
         if (action === "PHOTO_STATE") {
             this._photoState = data.photo_state;
+            if (this.photoGesture && !["opening", "previewing", "counting_down"].includes(data.photo_state)) this.photoGesture.stop();
+            return;
+        }
+        if (action === "PHOTO_GESTURE_RESULT") {
+            if (this.photoGesture) this.photoGesture.handleResult(data);
+            return;
+        }
+        if (action === "PHOTO_SHARE_READY") {
+            this.photoPreview.updateSharing(data);
+            if (this.photoPreview.popupEl && this.photoPreview.popupEl.classList.contains("visible")) {
+                this.startAutoHideTimer(14000);
+            }
             return;
         }
         if (action === "PHOTO_FAILED") {
@@ -416,9 +435,10 @@ Module.register("MMM-StateControl", {
 
         } else if (action === "PHOTO_CAPTURED") {
             this._photoState = "completed";
-            this.photoPreview.showCaptured(data.image_url, data.filename, data.photo_url || data.raw_photo_url, data.qr_url);
+            this.photoPreview.showCaptured(data.image_url, data.filename,
+                data.share_status ? data.photo_url : (data.photo_url || data.raw_photo_url), data.qr_url, data);
             this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "idle", "Ảnh đã được lưu.");
-            this.startAutoHideTimer(14000);
+            this.startAutoHideTimer(data.share_status === "uploading" ? 30000 : 14000);
 
         } else if (action === "PLAY_MEDIA") {
             this.mediaPlayer.update(data);
@@ -502,6 +522,14 @@ Module.register("MMM-StateControl", {
 
         this._isPhotoModeWaiting = true;
         this.cameraMgr.setPosingHintVisible(cameraStarted);
+        if (cameraStarted && data.gesture && typeof PhotoGestureController !== "undefined") {
+            if (!this.photoGesture) {
+                this.photoGesture = new PhotoGestureController(this.cameraMgr, this.socketClient, () => this._photoState);
+                this.cameraMgr.onPreviewStopped = () => this.photoGesture.stop();
+            }
+            this.photoGesture.start(photoId, data.gesture);
+            if (data.gesture.enabled) this.cameraMgr.setPosingHintVisible(false);
+        }
 
         const textMsg = (data && (data.text || data.response_text)) || "Đang chờ tạo dáng... Nói 'Chụp ảnh' để chụp, hoặc 'Hủy' để thoát";
         this.stateMgr.updateAssistantStatus(this._ttsSpeaking ? "speaking" : "listening", textMsg);
@@ -575,6 +603,7 @@ Module.register("MMM-StateControl", {
     },
 
     cancelPhotoMode: function () {
+        if (this.photoGesture) this.photoGesture.stop();
         this._photoState = "cancelled";
         this.clearAutoHideTimer();
         this._isPhotoModeWaiting = false;

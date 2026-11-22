@@ -40,6 +40,11 @@ let config = {
 
 	modules: [
 		{
+			module: "MMM-DashboardCalendar",
+			position: "bottom_left",
+			config: { maximumEntries: 8, replaceLegacyCalendar: true }
+		},
+		{
             module: "MMM-StateControl",
             position: "middle_center",
             config: {

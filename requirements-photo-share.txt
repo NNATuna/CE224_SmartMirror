@@ -1,0 +1,2 @@
+# Optional. Install only when enabling PHOTO_SHARE_MODE=r2.
+boto3>=1.35,<2
