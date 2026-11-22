@@ -65,11 +65,16 @@ có bàn tay; nhận tay xòe dùng góc khớp, không phải classifier học 
 Chạy tại thư mục gốc dự án, trong môi trường đã cài dependencies backend:
 
 ```bash
+.MMenv/bin/python -m pip check
 .MMenv/bin/python -B -m unittest discover -s test/backend -v
-node test/frontend/test_voice_coordination.cjs
-node test/frontend/test_correctness.cjs
-node test/frontend/test_media_player.cjs
+node --test test/frontend/*.cjs
 ```
+
+Nếu thiếu thư viện, cài bằng `.MMenv/bin/python -m pip install -r requirements-core.txt`.
+Dùng Python của `.MMenv` ngay cả khi chưa activate môi trường; `python3` hệ thống
+có thể thiếu SDK/HTTP/lịch/TTS và làm các test lỗi trước khi kiểm tra hành vi.
+Test chụp ảnh cục bộ tự đặt `PHOTO_SHARE_MODE=local`; test R2 chọn chế độ riêng,
+không dùng cấu hình chia sẻ ảnh cá nhân từ `.env`.
 
 Các kiểm tra dùng thiết bị, AI và network transport giả lập. Chúng không thay
 thế kiểm thử thực tế với camera/micro/loa.

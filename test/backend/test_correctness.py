@@ -285,6 +285,11 @@ class PhotoBackend(Backend):
 
 class PhotoTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # Capture tests exercise local sharing regardless of the developer's .env.
+        # R2 sharing has its own tests with an explicitly selected mode.
+        sharing = patch.dict('os.environ', {'PHOTO_SHARE_MODE': 'local'})
+        sharing.start()
+        self.addCleanup(sharing.stop)
         self.backend = PhotoBackend()
         # One explicit capture owner; other clients can only view the result.
         self.backend.clients = {self.backend.owner}
@@ -326,6 +331,23 @@ class PhotoTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved[0].read_bytes(), jpeg_bytes())
         self.assertEqual(self.backend.messages[-1]['action'], 'PHOTO_CAPTURED')
         self.assertEqual(self.backend.messages[-1]['photo_session_id'], self.session.session_id)
+
+    async def test_r2_without_worker_preserves_capture_and_reports_share_failure(self):
+        await self.ready()
+        await self.send('PHOTO_CAPTURE_STARTED')
+        with patch.dict('os.environ', {'PHOTO_SHARE_MODE': 'r2'}):
+            await self.send('CLIENT_PHOTO_CAPTURED', data_url=self.data_url)
+        captured = [m for m in self.backend.messages if m['action'] == 'PHOTO_CAPTURED']
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0]['share_status'], 'uploading')
+        self.assertIsNone(captured[0]['photo_url'])
+        shared = self.backend.messages[-1]
+        self.assertEqual(shared['action'], 'PHOTO_SHARE_READY')
+        self.assertEqual(shared['share_status'], 'failed')
+        self.assertEqual(shared['photo_session_id'], self.session.session_id)
+        self.assertEqual(self.session.state, 'completed')
+        saved = Path(self.directory.name, captured[0]['filename'])
+        self.assertEqual(saved.read_bytes(), jpeg_bytes())
 
     async def test_cancel_opening_preview_countdown_and_capture(self):
         for phase in ('opening', 'previewing', 'counting_down', 'capturing'):
