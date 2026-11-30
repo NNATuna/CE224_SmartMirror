@@ -1,6 +1,7 @@
 """Validated action execution, independent of input routing and story production."""
 import asyncio
 import re
+from backend.services.holiday_service import holiday_result
 from backend.utils.dates import local_now, parse_target_date
 from backend.utils.execution import run_blocking, setting
 from backend.services.calendar_service import get_calendar_service
@@ -10,7 +11,11 @@ class ActionDispatcherMixin:
         action = result.get('action', 'NONE').upper()
         resp_text = result.get('response_text', '')
         query = result.get('query', '')
-        if action in ["NONE", "COUNTDOWN_HOLIDAY"]:
+        if action in ('GET_DATE', 'COUNTDOWN_HOLIDAY') and result.get('holiday_id'):
+            result.update(holiday_result(result))
+            await self.ai_speak(result['response_text'])
+
+        elif action == 'NONE':
             await self.ai_speak(resp_text)
 
         elif action == "TAKE_PHOTO":
@@ -46,8 +51,7 @@ class ActionDispatcherMixin:
             title = result.get("title") or ""
             artist = result.get("artist") or ""
             state = str(result.get("state") or "playing").lower()
-            audio_url = result.get("audio_url", None)
-            await self.play_media(title=title, artist=artist, state=state, audio_url=audio_url, response_text=resp_text)
+            await self.play_media(title=title, artist=artist, state=state)
 
         elif action == "SMART_HOME":
             devices = result['devices']
@@ -80,7 +84,7 @@ class ActionDispatcherMixin:
         elif action == "GET_DATE":
             weekdays = ["Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"]
             try:
-                target, label = parse_target_date(user_text)
+                target, label = parse_target_date(query or user_text)
                 await self.ai_speak(f"{label} là {weekdays[target.weekday()]}, ngày {target:%d/%m/%Y}.")
             except ValueError:
                 await self.ai_speak('Ngày bạn yêu cầu không hợp lệ. Bạn kiểm tra lại nhé.')

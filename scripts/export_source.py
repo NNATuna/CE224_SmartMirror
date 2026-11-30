@@ -44,7 +44,7 @@ def source_paths():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path,
-                        default=ROOT / "reports/exports/smart-mirror-source.zip")
+                        default=ROOT / "verification/reports/exports/smart-mirror-source.zip")
     args = parser.parse_args()
     output = args.output.resolve()
     if output.exists():

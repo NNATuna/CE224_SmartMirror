@@ -1,16 +1,4 @@
-"""
-====================================================================
-           TEXT-TO-SPEECH (TTS) SERVICE — VIETNAMESE
-====================================================================
-Hệ thống chuyển đổi văn bản thành giọng nói tiếng Việt cho Gương Thông Minh:
-1. Engine: Google Translate TTS (gTTS vi) tự nhiên, phát âm chuẩn tiếng Việt.
-2. Bộ đệm thông minh (Smart Audio Cache): Lưu trữ các câu lệnh quen thuộc
-   dưới dạng file .mp3 bằng mã băm MD5 để phát tức thì trong ~0.001s.
-3. Chống dội âm (Echo Prevention): Tự động phối hợp với AudioRecorder để
-   tạm khóa micro khi gương đang nói, chống vòng lặp tự thu tiếng mình.
-4. Trình phát âm thanh: Ưu tiên mpv / ffplay / cvlc đa nền tảng.
-====================================================================
-"""
+"""Vietnamese TTS with ordered sentence playback and a cache for fixed prompts."""
 
 import asyncio
 from backend.utils.execution import Deadline, current_deadline, call_sync, setting, remaining, WorkTimeout
@@ -37,11 +25,18 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, "..", ".."))
+from backend.paths import DATA_DIR
 
-# Thư mục lưu cache các tệp giọng nói
-DEFAULT_CACHE_DIR = os.path.join(PROJECT_ROOT, "data", "tts_cache")
+DEFAULT_CACHE_DIR = str(DATA_DIR / "tts_cache")
+MAX_SENTENCE_AUDIO = 2 * 1024 * 1024
+
+# Exact, reusable fallback sentences already emitted by the action handlers.
+CACHEABLE_PROMPTS = frozenset({
+    "Mình chưa chọn được bản phù hợp.",
+    "Bạn nói thêm tên ca sĩ hoặc một đoạn tên bài nhé.",
+    "Không tìm thấy hình ảnh phù hợp lúc này.",
+    "Không thể xác nhận thay đổi âm lượng hệ thống tại gương.",
+})
 
 # Kiểm tra thư viện gTTS
 try:
@@ -209,11 +204,11 @@ class TTSService:
     def _find_audio_player() -> Optional[list]:
         """Tự động tìm kiếm player âm thanh khả dụng trong Linux"""
         if shutil.which("mpv"):
-            return ["mpv", "--no-video", "--really-quiet"]
+            return ["mpv", "--no-video", "--really-quiet", "-"]
         if shutil.which("ffplay"):
-            return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet"]
+            return ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", "-i", "pipe:0"]
         if shutil.which("cvlc"):
-            return ["cvlc", "--play-and-exit", "-q"]
+            return ["cvlc", "--play-and-exit", "-q", "fd://0"]
         return None
 
     @staticmethod
@@ -250,6 +245,7 @@ class TTSService:
                 return
             target.stopped.set()
             with target.condition:
+                target.results.clear()
                 target.condition.notify_all()
             process = target.process
             if process and process.poll() is None:
@@ -275,27 +271,34 @@ class TTSService:
             except queue.Empty:
                 continue
             try:
-                if session.stopped.is_set():
+                if session.stopped.is_set() or session.done.is_set():
                     continue
+                cache_path = self._cache_path(text)
+                audio = self._read_cached_audio(cache_path) if cache_path else None
                 try:
-                    token = current_deadline.set(session.deadline)
-                    try:
-                        path = self._cached_audio_file(text) or call_sync(self._generate_audio_file, text,
-                            key='tts.synthesis', timeout=setting('TTS_SENTENCE_TIMEOUT', 8), breaker=True)
-                    finally:
-                        current_deadline.reset(token)
+                    if audio is None:
+                        token = current_deadline.set(session.deadline)
+                        try:
+                            audio = call_sync(self._generate_audio, text, key='tts.synthesis',
+                                              timeout=setting('TTS_SENTENCE_TIMEOUT', 8), breaker=True)
+                        finally:
+                            current_deadline.reset(token)
+                        if (cache_path and audio and len(audio) > 1000
+                                and not session.stopped.is_set() and not session.done.is_set()):
+                            self._store_cached_audio(cache_path, audio)
                 except Exception as exc:
-                    print(f"[TTS] Synthesis failed: {exc}")
-                    path = None
+                    print(f"[TTS] Synthesis failed: {type(exc).__name__}")
+                    audio = None
                 with session.condition:
                     if not session.stopped.is_set() and not session.done.is_set():
-                        session.results[index] = path
+                        session.results[index] = audio
                         session.condition.notify_all()
             finally:
                 self._jobs.task_done()
 
     def _play(self, session):
         index = 0
+        player_started = False
         try:
             while not session.stopped.is_set():
                 try:
@@ -311,10 +314,10 @@ class TTSService:
                         continue
                     if session.stopped.is_set() or (session.closed and index == session.submitted):
                         break
-                    path = session.results.pop(index)
+                    audio = session.results.pop(index)
                 session.slots.release()
                 index += 1
-                if not path or not os.path.exists(path):
+                if not audio:
                     session.failed = True
                     continue
                 process = None
@@ -322,11 +325,14 @@ class TTSService:
                     with self._lock:
                         if self._session is not session or session.stopped.is_set():
                             break
-                        process = subprocess.Popen(self.player_cmd + [path],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        process = subprocess.Popen(self.player_cmd, stdin=subprocess.PIPE,
+                                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                         session.process = process
-                    if index == 1: self._callback(session.on_event, 'player_started')
-                    if process.wait(timeout=session.deadline.remaining()) != 0 and not session.stopped.is_set():
+                        if not player_started:
+                            player_started = True
+                            self._callback(session.on_event, 'player_started')
+                    process.communicate(audio, timeout=session.deadline.remaining())
+                    if process.returncode != 0 and not session.stopped.is_set():
                         session.failed = True
                 except Exception as exc:
                     session.failed = True
@@ -336,64 +342,77 @@ class TTSService:
                             process.wait(timeout=.2)
                         except Exception:
                             pass
-                    print(f"[TTS] Playback failed: {type(exc).__name__}")
+                    if not session.stopped.is_set():
+                        print(f"[TTS] Playback failed: {type(exc).__name__}")
                 finally:
+                    if process and process.stdin is not None:
+                        try:
+                            process.stdin.close()
+                        except OSError:
+                            pass
                     with self._lock:
                         if session.process is process:
                             session.process = None
         finally:
             with self._lock:
-                if self._session is session and not session.stopped.is_set():
+                with session.condition:
                     session.done.set()
+                    session.results.clear()
+                    session.condition.notify_all()
+                if self._session is session and not session.stopped.is_set():
                     self._session = None
                     self._callback(self._amplitude_callback, 0.0)
                     self._resume_mic(0.25)
                     self._callback(session.on_event, "error" if session.failed else "finished")
                     self._callback(session.on_finish)
 
-    def _cached_audio_file(self, clean_text):
-        text_hash = hashlib.md5(clean_text.strip().lower().encode('utf-8')).hexdigest()
-        path = os.path.join(self.cache_dir, text_hash + '.mp3')
+    def _cache_path(self, text):
+        if text in CACHEABLE_PROMPTS:
+            digest = hashlib.md5(text.lower().encode("utf-8")).hexdigest()
+            return os.path.join(self.cache_dir, digest + ".mp3")
+        return None
+
+    @staticmethod
+    def _read_cached_audio(path):
         try:
-            return path if os.path.getsize(path) > 1000 else None
+            with open(path, "rb") as source:
+                audio = source.read(MAX_SENTENCE_AUDIO + 1)
+            if 1000 < len(audio) <= MAX_SENTENCE_AUDIO:
+                return audio
         except OSError:
-            return None
+            pass
+        return None
 
-    def _generate_audio_file(self, clean_text: str) -> Optional[str]:
-        """Tạo file âm thanh MP3 từ text hoặc lấy từ cache"""
-        if not clean_text:
-            return None
-        cached = self._cached_audio_file(clean_text)
-        if cached:
-            return cached
-        if not HAS_GTTS:
-            return None
-
-        # Tính toán hash md5 làm tên file cache
-        text_hash = hashlib.md5(clean_text.strip().lower().encode("utf-8")).hexdigest()
-        cache_path = os.path.join(self.cache_dir, f"{text_hash}.mp3")
-
-        # Nếu đã có trong cache -> Dùng ngay tức thì (0.001s, 100% offline)
-        if os.path.exists(cache_path) and os.path.getsize(cache_path) > 1000:
-            return cache_path
-
-        fd, temp_path = tempfile.mkstemp(prefix=text_hash + "-", suffix=".tmp", dir=self.cache_dir)
-        os.close(fd)
+    def _store_cached_audio(self, path, audio):
+        temporary = None
         try:
-            tts = gTTS(text=clean_text, lang="vi", slow=False,
-                       timeout=(remaining(2), remaining(setting('TTS_SENTENCE_TIMEOUT', 8))))
-            tts.save(temp_path)
-            remaining()
-            os.replace(temp_path, cache_path)
-            return cache_path
-        except Exception as e:
-            print(f"[⚠️ TTS Service] Không thể tạo âm thanh cho câu nói: {e}")
-            if os.path.exists(temp_path):
+            with tempfile.NamedTemporaryFile(dir=self.cache_dir, suffix=".tmp", delete=False) as output:
+                temporary = output.name
+                output.write(audio)
+            os.replace(temporary, path)
+            temporary = None
+        except OSError as exc:
+            print(f"[TTS] Cache write failed: {type(exc).__name__}")
+        finally:
+            if temporary is not None:
                 try:
-                    os.remove(temp_path)
+                    os.unlink(temporary)
                 except OSError:
                     pass
-            raise
+
+    @staticmethod
+    def _generate_audio(text):
+        if not HAS_GTTS:
+            return None
+        tts = gTTS(text=text, lang="vi", slow=False,
+                   timeout=(remaining(2), remaining(setting('TTS_SENTENCE_TIMEOUT', 8))))
+        audio = bytearray()
+        for chunk in tts.stream():
+            remaining()
+            if len(audio) + len(chunk) > MAX_SENTENCE_AUDIO:
+                raise ValueError("TTS sentence exceeded the audio size limit")
+            audio.extend(chunk)
+        return bytes(audio) or None
 
     def start_streaming_speech(self, on_finish: Optional[Callable] = None,
                                on_event: Optional[Callable] = None):
@@ -440,7 +459,7 @@ class TTSService:
                 return False
             index = target.submitted
             target.submitted += 1
-        while not target.stopped.is_set():
+        while not target.stopped.is_set() and not target.done.is_set():
             try:
                 self._jobs.put((target, index, text), timeout=0.05)
                 return True

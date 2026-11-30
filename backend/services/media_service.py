@@ -1,4 +1,4 @@
-"""Local music lookup, downloads, stream metadata and playback.
+"""Local music lookup, stream metadata and backend playback.
 
 Methods operate on the shared MirrorBackend instance; construction and state
 ownership remain in mirror_server.py during this structural extraction.
@@ -9,13 +9,13 @@ import os
 import re
 import time
 import urllib.parse
-from typing import Any, Dict, Optional
 
 from backend.paths import MUSIC_DIR
-from backend.utils.text import _remove_vietnamese_accents
 from uuid import uuid4
 from backend.services.music_catalog import catalog, select, online_views, normalized
-from backend.services.music_cache import MusicCache, content_id, validate_audio_file
+from backend.services.music_cache import MusicCache, content_id, local_path
+from backend.services.music_player import MusicPlayer
+from backend.controllers.request_session import current_request
 from backend.utils.execution import run_blocking, setting, remaining, check_budget
 
 try:
@@ -27,7 +27,7 @@ except ImportError:
 
 
 class MediaServiceMixin:
-    """Local music lookup, downloads, stream metadata and playback."""
+    """Local music lookup, stream metadata and backend playback."""
 
     def _is_valid_music_file(self, fname: str) -> bool:
         """Kiểm tra tệp âm thanh có phải bài hát hợp lệ hay không (loại bỏ tệp podcast, truyện, video hướng dẫn, v.v.)"""
@@ -96,7 +96,7 @@ class MediaServiceMixin:
         try:
             # Rank inexpensive search metadata before resolving a single audio source.
             with yt_dlp.YoutubeDL({**options, 'extract_flat': True}) as downloader:
-                result = downloader.extract_info('ytsearch10:' + query + ' audio', download=False)
+                result = downloader.extract_info('ytsearch10:' + query, download=False)
             check_budget()
             entries = result.get('entries') if isinstance(result, dict) and 'entries' in result else [result]
             records = []
@@ -106,7 +106,7 @@ class MediaServiceMixin:
                     continue
                 records.extend(item for item in online_views(entry) if not exclude_title
                                or normalized(item['title']) != normalized(exclude_title))
-            chosen = select(records, title, artist)
+            chosen = select(records, title, artist, prefer_first_exact=True)
             if chosen:
                 check_budget()
                 expected = chosen['id']
@@ -126,127 +126,192 @@ class MediaServiceMixin:
             print(f'[Music] Extraction failed: {type(exc).__name__}')
             return None
 
-    def _download_music_track(self, title, artist=''):
-        # Legacy synchronous entry point: download only the selected identity.
-        info = self._extract_stream_info(f'{title} {artist}'.strip(), title=title, artist=artist)
-        if not info or not info.get('webpage_url'):
-            return None
-        options = {'format': 'bestaudio', 'outtmpl': os.path.join(MUSIC_DIR, '%(id)s.%(ext)s'),
-                   'writeinfojson': True, 'noplaylist': True, 'quiet': True,
-                   'socket_timeout': remaining(6), 'retries': 0}
-        try:
-            with yt_dlp.YoutubeDL(options) as downloader:
-                saved = downloader.extract_info(info['webpage_url'], download=True)
-                path = downloader.prepare_filename(saved)
-            check_budget()
-            if saved.get('id') != info['id'] or not validate_audio_file(path):
-                return None
-            return {'title': info['title'], 'artist': info.get('artist', ''),
-                    'audio_url': '/modules/MMM-StateControl/music/' + urllib.parse.quote(os.path.basename(path))}
-        except Exception as exc:
-            print(f'[Music] Download failed: {type(exc).__name__}')
-            return None
-
-    def get_music_track(self, title='', artist=''):
-        return self.find_local_music_track(title, artist) if title or artist else self.get_random_music_track()
-
-    def _media_url(self, path):
-        if not path.startswith('/stream_music'):
-            return path
+    def _music_proxy_url(self, identifier):
         access = getattr(self, 'access', None)
-        host = access.settings.http_host if access and access.settings.http_host in ('127.0.0.1', 'localhost', '::1') else self.lan_ip
-        if ':' in host: host = '[' + host + ']'
-        base = os.getenv('MEDIA_PUBLIC_BASE_URL', '').rstrip('/') or f'http://{host}:{self.http_port}'
-        access = getattr(self, 'access', None)
-        if access:
-            query = urllib.parse.parse_qs(urllib.parse.urlsplit(path).query)
-            identifier = query.get('id', [''])[0]
-            if identifier:
-                signed = access.link('/stream_music', 'media', identifier, ttl=86400)
-                return base + signed + '&id=' + identifier
-        return base + path
+        host = access.settings.http_host if access else '127.0.0.1'
+        host = {'0.0.0.0': '127.0.0.1', '::': '::1'}.get(host, host)
+        if ':' in host:
+            host = f'[{host}]'
+        path = access.link('/stream_music', 'media', identifier, ttl=86400) if access else '/stream_music?'
+        separator = '&' if access else ''
+        return f'http://{host}:{self.http_port}{path}{separator}id={identifier}'
 
-    async def handle_media_playback(self, data, client_id):
-        playback = getattr(self, '_media_playback', None)
-        if not playback or data.get('playback_id') != playback['playback_id']:
+    def _music_lock(self):
+        lock = getattr(self, '_media_lock', None)
+        if lock is None:
+            lock = self._media_lock = asyncio.Lock()
+        return lock
+
+    async def _publish_music_state(self, playback, state, reason=None):
+        if playback is not getattr(self, '_media_playback', None):
             return
-        state = data.get('state')
-        if state not in ('loading', 'playing', 'paused', 'stopped', 'ended', 'error'):
+        if (playback['state'], playback.get('reason')) == (state, reason):
             return
-        clients = playback.setdefault('clients', {})
-        clients[client_id] = {'state': state, 'connected': True, 'reason': data.get('reason') if data.get('reason') in (
-            'network_error', 'decode_error', 'not_allowed', 'missing_source', 'play_failed') else None}
-        states = [entry['state'] for entry in clients.values() if entry.get('connected')]
-        playback['state'] = next((value for value in ('playing', 'loading', 'paused', 'error', 'ended', 'stopped') if value in states), 'unknown')
+        playback.update(state=state, reason=reason)
         if state == 'error':
-            print(f'[Music] Player reported failure ({client_id})')
+            print(f'[Music] Playback error: {reason}')
+        token = current_request.set(None)
+        try:
+            await self.broadcast(dict(playback, action='MEDIA_STATE'))
+        finally:
+            current_request.reset(token)
 
-    def handle_media_disconnect(self, client_id):
+    async def _close_music_player(self):
+        player = getattr(self, '_music_player', None)
+        if player is not None:
+            closing = asyncio.create_task(player.close())
+            try:
+                await asyncio.shield(closing)
+            except asyncio.CancelledError:
+                await closing
+                raise
+            finally:
+                self._music_player = None
+
+    async def _stop_music_locked(self):
+        self._music_paused_for_voice = None
+        self._music_user_paused = False
         playback = getattr(self, '_media_playback', None)
-        if not playback:
-            return
-        client = playback.get('clients', {}).get(client_id)
-        if client:
-            client['connected'] = False
-            if not any(entry.get('connected') for entry in playback['clients'].values()):
-                playback['state'] = 'unknown'
+        try:
+            await self._close_music_player()
+        finally:
+            if playback:
+                await self._publish_music_state(playback, 'stopped')
 
-    async def play_media(self, title='', artist='', state='playing', audio_url=None, response_text=None):
-        self._ensure_current_request()
-        current = getattr(self, '_media_playback', None)
-        state = str(state or 'playing').lower()
-        if state in ('stopped', 'stop', 'paused', 'pause'):
-            wanted = 'paused' if state in ('paused', 'pause') else 'stopped'
-            playback = current or {'playback_id': uuid4().hex, 'title': '', 'artist': '', 'audio_url': '', 'state': 'unknown'}
-            playback['desired_state'] = wanted
-            self._media_playback = playback
-            await self.broadcast({**{k:v for k,v in playback.items() if k != 'clients'}, 'action': 'PLAY_MEDIA', 'state': wanted,
-                                  'response_text': 'Đang gửi yêu cầu tạm dừng nhạc.' if wanted == 'paused' else 'Đang gửi yêu cầu dừng nhạc.'})
-            self.current_sub_state = 'idle'
+    async def _set_music_paused(self, player, playback, paused):
+        if (paused and playback['state'] == 'paused') or await player.set_paused(paused):
+            return True
+        if playback['state'] not in ('ended', 'error'):
+            await self._close_music_player()
+            self._music_paused_for_voice = None
+            await self._publish_music_state(playback, 'error', 'pause_failed' if paused else 'resume_failed')
+        return False
+
+    async def stop_music(self):
+        async with self._music_lock():
+            await self._stop_music_locked()
+
+    async def pause_music_for_voice(self):
+        async with self._music_lock():
+            player = getattr(self, '_music_player', None)
+            playback = getattr(self, '_media_playback', None)
+            if (player and playback['state'] in ('loading', 'playing')
+                    and not self._music_user_paused and self._music_paused_for_voice is None):
+                self._music_paused_for_voice = playback
+                await self._set_music_paused(player, playback, True)
+
+    async def resume_music_after_voice(self):
+        if os.getenv('MUSIC_AUTO_RESUME_AFTER_VOICE', 'false').lower() not in ('true', '1', 'yes'):
             return
+        async with self._music_lock():
+            playback = getattr(self, '_music_paused_for_voice', None)
+            if (playback and playback is self._media_playback and self._music_player
+                    and self.current_sub_state == 'idle' and self.current_state == 1):
+                self._music_paused_for_voice = None
+                if playback['state'] not in ('ended', 'error', 'stopped'):
+                    await self._set_music_paused(self._music_player, playback, False)
+
+    async def play_media(self, title='', artist='', state='playing'):
+        self._ensure_current_request()
+        state = str(state or 'playing').lower()
+        if state in ('stopped', 'stop', 'paused', 'pause', 'resume'):
+            async with self._music_lock():
+                self._ensure_current_request()
+                self._music_paused_for_voice = None
+                playback = getattr(self, '_media_playback', None)
+                player = getattr(self, '_music_player', None)
+                message = 'Không có bài nhạc đang mở.'
+                if state in ('stopped', 'stop'):
+                    await self._stop_music_locked()
+                    if player:
+                        message = 'Đã dừng nhạc.'
+                elif player and playback['state'] in ('playing', 'loading', 'paused'):
+                    paused = state in ('paused', 'pause')
+                    self._music_user_paused = paused
+                    if await self._set_music_paused(player, playback, paused):
+                        message = 'Đã tạm dừng nhạc.' if paused else 'Đang tiếp tục phát nhạc.'
+                    else:
+                        message = 'Không thể điều khiển trình phát nhạc.'
+                self.current_sub_state = 'idle'
+                await self.broadcast({'action': 'PLAY_MEDIA', 'response_text': message})
+            return
+
         title, artist = (title or '').strip(), (artist or '').strip()
-        if title.lower() in ('bài hát', 'nhạc'): title = ''
-        if artist.lower() == 'ca sĩ': artist = ''
-        previous_url = current.get('audio_url', '') if current and not title else ''
-        if previous_url.startswith('http') and '/stream_music' in previous_url:
-            previous_url = urllib.parse.urlsplit(previous_url).path + '?' + urllib.parse.urlsplit(previous_url).query
-        if audio_url:
-            track = {'title': title, 'artist': artist, 'audio_url': audio_url}
-        elif not title and not artist:
-            track = await run_blocking(self.get_random_music_track, key='music.local', timeout=4,
-                                       **({'exclude_url': previous_url, 'exclude_title': current.get('title', '')} if previous_url else {}))
+        if title.lower() in ('bài hát', 'nhạc'):
+            title = ''
+        if artist.lower() == 'ca sĩ':
+            artist = ''
+        previous = getattr(self, '_music_track', None) if not title else None
+        exclusions = {'exclude_url': previous['audio_url'], 'exclude_title': previous['title']} if previous else {}
+        if not title and not artist:
+            track = await run_blocking(self.get_random_music_track, key='music.local', timeout=4, **exclusions)
         else:
-            track = await run_blocking(self.find_local_music_track, title, artist, key='music.local', timeout=4,
-                                       **({'exclude_url': previous_url, 'exclude_title': current.get('title', '')} if previous_url else {}))
+            track = await run_blocking(self.find_local_music_track, title, artist, key='music.local', timeout=4, **exclusions)
         if track is None:
             query = f'{title} {artist}'.strip() or 'nhạc thư giãn'
             info = await run_blocking(self._extract_stream_info, query, title=title, artist=artist,
-                                     exclude_id=current.get('source_id', '') if current and not title else '',
-                                     exclude_title=current.get('title', '') if current and not title else '',
+                                     exclude_id=previous.get('source_id', '') if previous else '',
+                                     exclude_title=previous['title'] if previous else '',
                                      key='music.extract', timeout=setting('MEDIA_LOOKUP_TIMEOUT', 12))
             self._ensure_current_request()
             if info:
                 identifier = content_id(info)
-                if not isinstance(getattr(self, '_media_sources', None), dict): self._media_sources = {}
+                if not isinstance(getattr(self, '_media_sources', None), dict):
+                    self._media_sources = {}
                 self._media_sources[identifier] = dict(info, _stored_at=time.monotonic())
-                if len(self._media_sources) > 128: self._media_sources.pop(next(iter(self._media_sources)))
+                if len(self._media_sources) > 128:
+                    self._media_sources.pop(next(iter(self._media_sources)))
                 track = {'title': info['title'], 'artist': info.get('artist', ''), 'source_id': info['id'],
                          'media_id': identifier, 'audio_url': '/stream_music?id=' + identifier}
-        self._ensure_current_request()
-        if not track:
+
+        async with self._music_lock():
+            self._ensure_current_request()
+            if getattr(self, '_closing', False):
+                return
+            try:
+                await self._close_music_player()
+                self._ensure_current_request()
+            except asyncio.CancelledError:
+                await self._stop_music_locked()
+                raise
+            self._music_paused_for_voice = None
+            self._music_user_paused = False
+            self._music_track = track
+            playback = {'playback_id': uuid4().hex, 'title': track['title'] if track else title,
+                        'artist': track.get('artist', '') if track else artist,
+                        'state': 'loading' if track else 'error'}
+            self._media_playback = playback
+            if track:
+                self.current_state = 1
+                self.current_sub_state = 'idle'
+                message = track.get('match_notice') or 'Đang mở bài ' + playback['title'] + '.'
+                try:
+                    await self.broadcast(dict(playback, action='PLAY_MEDIA', response_text=message))
+                    await self._start_music_track(track, playback)
+                except asyncio.CancelledError:
+                    await self._stop_music_locked()
+                    raise
+                return
+
             message = 'Mình chưa chọn được bản phù hợp. Bạn nói thêm tên ca sĩ hoặc một đoạn tên bài nhé.'
-            failed = {'action': 'PLAY_MEDIA', 'state': 'error', 'playback_id': uuid4().hex,
-                      'title': title, 'artist': artist, 'audio_url': '', 'response_text': message}
-            self._media_playback = dict(failed)
-            await self.broadcast(failed)
-            await self.ai_speak(message)
+            await self.broadcast(dict(playback, action='PLAY_MEDIA', response_text=message))
+        await self.ai_speak(message)
+
+    async def _start_music_track(self, track, playback):
+        source = (self._music_proxy_url(track['media_id']) if track.get('media_id')
+                  else local_path(MUSIC_DIR, track['audio_url']))
+        if not source:
+            await self._publish_music_state(playback, 'error', 'missing_source')
             return
-        playback = {'playback_id': uuid4().hex, 'media_id': track.get('media_id'), 'source_id': track.get('source_id'),
-                    'title': track.get('title', ''), 'artist': track.get('artist', ''), 'state': 'loading',
-                    'audio_url': self._media_url(track['audio_url']), 'match_kind': track.get('match_kind'), 'clients': {}}
-        self._media_playback = playback
-        self.current_state = 1
-        self.current_sub_state = 'idle'
-        await self.broadcast({**{k:v for k,v in playback.items() if k != 'clients'}, 'action': 'PLAY_MEDIA',
-                              'state': 'playing', 'response_text': track.get('match_notice') or 'Đang mở bài ' + playback['title'] + '.'})
-        # Actual playback success comes from MEDIA_PLAYBACK, not an optimistic TTS claim.
+        player = getattr(self, '_music_player_factory', MusicPlayer)()
+
+        async def on_state(value, reason):
+            await self._publish_music_state(playback, value, reason)
+
+        try:
+            await player.start(str(source), on_state)
+        except OSError as exc:
+            print(f'[Music] Player startup failed: {type(exc).__name__}')
+            await self._publish_music_state(playback, 'error', 'player_unavailable')
+        else:
+            self._music_player = player

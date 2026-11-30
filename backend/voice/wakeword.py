@@ -37,10 +37,9 @@ except ImportError:
     Model = None
     HAS_OPENWAKEWORD = False
 
-# Đường dẫn mặc định tới mô hình
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, "..", ".."))
-DEFAULT_MODEL_PATH = os.path.join(PROJECT_ROOT, "models", "wakeword", "hey_mirror.onnx")
+from backend.paths import MODELS_DIR, model_path as resolve_model_path
+
+DEFAULT_MODEL_PATH = str(MODELS_DIR / "wakeword" / "hey_mirror.onnx")
 
 
 class WakeWordDetector:
@@ -70,7 +69,8 @@ class WakeWordDetector:
         else:
             self.threshold = float(threshold or 0.35)
 
-        self.model_path = model_path or os.getenv('WAKEWORD_MODEL_PATH') or self._find_model_path()
+        configured = os.getenv('WAKEWORD_MODEL_PATH')
+        self.model_path = model_path or (str(resolve_model_path(configured)) if configured else self._find_model_path())
         self.oww: Optional[Model] = None
         self.model_name: Optional[str] = None
         self.is_ready = False
@@ -87,7 +87,7 @@ class WakeWordDetector:
             return DEFAULT_MODEL_PATH
         
         # Thử tìm file .onnx bất kỳ trong thư mục models/wakeword/
-        wakeword_dir = os.path.join(PROJECT_ROOT, "models", "wakeword")
+        wakeword_dir = MODELS_DIR / "wakeword"
         if os.path.isdir(wakeword_dir):
             for f in os.listdir(wakeword_dir):
                 if f.endswith(".onnx"):

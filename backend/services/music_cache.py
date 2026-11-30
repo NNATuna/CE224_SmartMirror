@@ -1,4 +1,4 @@
-"""Verified whole-object music cache. Byte ranges never become complete files."""
+"""Verified whole-object music cache. Partial responses never become complete files."""
 import hashlib
 import json
 import math

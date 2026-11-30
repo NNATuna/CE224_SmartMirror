@@ -6,8 +6,8 @@ Quản lý thiết bị Camera / Webcam thực tế của hệ thống:
 1. Mở webcam qua OpenCV (hỗ trợ V4L2 trên Raspberry Pi 5 và DSHOW trên Windows).
 2. Tự động đọc vài frame khởi động (warmup) để cảm biến cân bằng sáng và nét.
 3. Chụp ảnh độ phân giải cao khi nhận lệnh TAKE_PHOTO.
-4. Tự động lưu ảnh vào thư mục 'screen_shot/' với định dạng:
-   screen_shot/photo_YYYYMMDD_HHMMSS.jpg
+4. Tự động lưu ảnh vào thư mục 'backend/data/screen_shot/' với định dạng:
+   backend/data/screen_shot/photo_YYYYMMDD_HHMMSS.jpg
 5. Chuyển đổi sang Base64 Data URL để gửi ngay lên MagicMirror hiển thị xem trước.
 6. Ngắt kết nối camera khi ở State 0 (Ngủ) để bảo vệ phần cứng và chống nóng.
 ====================================================================
@@ -39,8 +39,9 @@ except ImportError:
     HAS_OPENCV = False
 
 # Thư mục lưu trữ ảnh chụp
-BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCREENSHOT_DIR = os.path.join(BASE_DIR, "screen_shot")
+from backend.paths import DATA_DIR
+
+SCREENSHOT_DIR = str(DATA_DIR / "screen_shot")
 os.makedirs(SCREENSHOT_DIR, exist_ok=True)
 
 def configure_capture(cap):
@@ -168,7 +169,7 @@ class CameraService:
                 if save and not cv2.imwrite(filepath, frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
                     raise OSError('Image write failed')
                 if save:
-                    print(f"[📷 Camera] Đã lưu ảnh: screen_shot/{filename}")
+                    print(f"[📷 Camera] Đã lưu ảnh: backend/data/screen_shot/{filename}")
                 else:
                     print('[📷 Camera] Đã chụp khung hình, chưa lưu ảnh.')
 

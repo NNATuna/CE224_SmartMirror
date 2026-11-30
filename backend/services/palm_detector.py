@@ -4,8 +4,9 @@ import math
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_MODEL = ROOT / 'models/gesture/palm_detection_mediapipe_2023feb.onnx'
+from backend.paths import MODELS_DIR, model_path
+
+DEFAULT_MODEL = MODELS_DIR / 'gesture/palm_detection_mediapipe_2023feb.onnx'
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,7 @@ class GestureSettings:
                     raise ValueError('Invalid PHOTO_GESTURE_' + name.upper())
                 values[name] = raw.lower() in ('true', '1')
             elif name == 'model_path':
-                path = Path(raw).expanduser()
-                values[name] = str(path if path.is_absolute() else ROOT / path)
+                values[name] = str(model_path(raw))
             else:
                 values[name] = int(raw) if name in ('interval_ms', 'threads', 'countdown', 'stable_frames') else float(raw)
         result = cls(**values)

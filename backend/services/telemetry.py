@@ -21,7 +21,7 @@ class Metrics:
 
     def summary(self):
         with self.lock:
-            values, voice = {}, {}
+            values, voice, endpoint = {}, {}, {}
             for row in self.requests.values():
                 if 'request_start' not in row: continue
                 for stage, stamp in row.items():
@@ -30,16 +30,21 @@ class Metrics:
                     for stage, stamp in row.items():
                         if stage not in ('voice_start',):
                             voice.setdefault(stage, []).append((stamp-row['voice_start'])*1000)
+                if 'endpoint' in row and 'tts_player_started' in row:
+                    endpoint.setdefault('tts_player_started', []).append((row['tts_player_started'] - row['endpoint']) * 1000)
             values.pop('voice_start', None)
             values.pop('endpoint', None)
             def quantile(items, q):
                 ordered = sorted(items)
                 return round(ordered[max(0, math.ceil(len(items)*q)-1)], 2)
+            def summarize(stages):
+                return {stage: {'count': len(items), 'p50': quantile(items, .5), 'p95': quantile(items, .95)}
+                        for stage, items in stages.items()}
+
             return {'requests_retained': len(self.requests), 'errors': dict(self.errors),
-                    'milliseconds_from_request_start': {stage: {'count': len(items), 'p50': quantile(items, .5),
-                         'p95': quantile(items, .95)} for stage, items in values.items()},
-                    'milliseconds_from_wakeword': {stage: {'count': len(items), 'p50': quantile(items, .5),
-                         'p95': quantile(items, .95)} for stage, items in voice.items()}}
+                    'milliseconds_from_request_start': summarize(values),
+                    'milliseconds_from_wakeword': summarize(voice),
+                    'milliseconds_from_speech_endpoint': summarize(endpoint)}
 
     @staticmethod
     def capabilities(backend):

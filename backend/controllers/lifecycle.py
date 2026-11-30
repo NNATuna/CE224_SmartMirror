@@ -20,6 +20,7 @@ class LifecycleMixin:
 
     async def _microphone_watchdog(self):
         backoff = 1
+        next_probe = 0.0
         while not self._closing:
             await asyncio.sleep(backoff)
             if self._closing: return
@@ -37,6 +38,18 @@ class LifecycleMixin:
                     backoff = min(30, backoff*2)
             else:
                 backoff = 1
+                mic = self.mic
+                now = time.monotonic()
+                if getattr(mic, 'preferred_source', '') and now >= next_probe:
+                    next_probe = now + 4
+                    try:
+                        await run_blocking(
+                            mic.refresh_source,
+                            lambda: not self._closing and self.mic is mic and self.current_sub_state == 'idle',
+                            key='mic.lifecycle', timeout=5,
+                        )
+                    except Exception as exc:
+                        print(f'[Micro] Kiểm tra nguồn ưu tiên: {type(exc).__name__}')
 
     async def _cache_maintenance(self):
         from backend.services.maintenance import maintain
@@ -71,6 +84,11 @@ class LifecycleMixin:
         tasks = getattr(self, '_background_tasks', [])
         for task in tasks: task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if hasattr(self, 'stop_music'):
+            try:
+                await self.stop_music()
+            except OSError as exc:
+                print(f'[Shutdown] Music cleanup: {type(exc).__name__}')
         for fn, key in ((self.stop_real_mic, 'mic.lifecycle'),
                         (getattr(self.tts, 'shutdown', None), 'tts.lifecycle'),
                         (getattr(self.camera, 'release', None), 'camera'),

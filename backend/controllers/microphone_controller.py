@@ -70,7 +70,7 @@ class MicrophoneControllerMixin:
     async def handle_wakeword_triggered(self, score: float = 1.0):
         """
         Xử lý sự kiện khi phát hiện từ khóa đánh thức 'Hey Mirror' (Wakeword Engine):
-        1. Gửi sự kiện WAKEWORD_TRIGGERED để UI MagicMirror lập tức PAUSE bài hát đang phát
+        1. Tạm dừng nhạc tại backend và báo sự kiện WAKEWORD_TRIGGERED cho giao diện
         2. Nếu trợ lý đang nói -> Lập tức cắt lời (Barge-in qua Wakeword)
         3. Nếu gương đang ở State 0 (Ngủ / Tắt màn hình):
            - Đánh thức gương sang State 1 (Active)
@@ -89,11 +89,10 @@ class MicrophoneControllerMixin:
         self.current_sub_state = "idle"
         await self.send_amplitude(0.0)
 
-        # Lập tức thông báo cho MagicMirror tạm dừng nhạc ngay mili-giây đầu tiên
+        await self.pause_music_for_voice()
         await self.broadcast({
             "action": "WAKEWORD_TRIGGERED",
-            "score": float(score),
-            "pause_music": True
+            "score": float(score)
         })
 
         if self.current_state == 0:

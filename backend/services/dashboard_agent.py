@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import aiohttp
 
-from backend.config import ROOT
+from backend.paths import PROJECT_ROOT
 from backend.services.dashboard_calendar import MAX_BUNDLE_BYTES
 from backend.services.system_monitor import SystemMonitor
 from backend.services.telemetry import Metrics
@@ -56,7 +56,7 @@ class DashboardSettings:
 class DashboardAgent:
     def __init__(self, backend, settings, calendar):
         self.backend, self.settings, self.calendar = backend, settings, calendar
-        self.monitor = SystemMonitor(ROOT)
+        self.monitor = SystemMonitor(PROJECT_ROOT)
         self.boot_id = uuid4().hex  # backend instance, not the Linux boot id
         self.sequence = 0
         self.last_success = None

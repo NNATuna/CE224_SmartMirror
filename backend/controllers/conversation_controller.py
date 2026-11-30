@@ -45,9 +45,10 @@ class ConversationControllerMixin(ActionDispatcherMixin):
             self.metrics.mark(session.request_id, 'request_start')
             if voice_started is not None:
                 self.metrics.mark(session.request_id, 'voice_start', timestamp=voice_started)
+            if voice_endpoint is not None:
+                self.metrics.mark(session.request_id, 'endpoint', timestamp=voice_endpoint)
+            if voice_started is not None or voice_endpoint is not None:
                 self.metrics.mark(session.request_id, 'stt_complete')
-                if voice_endpoint is not None:
-                    self.metrics.mark(session.request_id, 'endpoint', timestamp=voice_endpoint)
 
         async def run():
             token = current_request.set(session)
@@ -71,6 +72,7 @@ class ConversationControllerMixin(ActionDispatcherMixin):
             payload = {'action': 'REQUEST_FAILED', 'request_id': session.request_id, 'subState': 'idle',
                        'reason': reason, 'response_text': 'Chưa thể xử lý yêu cầu lúc này. Bạn thử lại sau nhé.'}
             await self.broadcast(payload)
+            await self.resume_music_after_voice()
             return payload
 
         session.task = asyncio.create_task(run())

@@ -179,7 +179,7 @@ class ImageSearchServiceMixin:
         if not needs_enrichment:
             return {
                 "entity_name": entity_name or query.title(),
-                "english_keyword": english_keyword or query,
+                "english_keyword": english_keyword,
                 "scientific_name": scientific_name or "",
                 "summary": summary,
                 "facts": facts or []
@@ -214,7 +214,7 @@ class ImageSearchServiceMixin:
                         d = json.loads(raw)
                         return {
                             "entity_name": d.get("entity_name") or query.title(),
-                            "english_keyword": d.get("english_keyword") or query,
+                            "english_keyword": d.get("english_keyword") or english_keyword,
                             "scientific_name": d.get("scientific_name") or "",
                             "summary": d.get("summary") or f"Thông tin tổng quan về {query.title()}.",
                             "facts": d.get("facts") or []
@@ -226,7 +226,7 @@ class ImageSearchServiceMixin:
         clean_title = query.title()
         return {
             "entity_name": entity_name or clean_title,
-            "english_keyword": english_keyword or query,
+            "english_keyword": english_keyword,
             "scientific_name": scientific_name or "Thực thể / Kiến thức bách khoa",
             "summary": summary or "Chưa có thông tin bổ sung được xác minh cho chủ đề này.",
             "facts": facts or []

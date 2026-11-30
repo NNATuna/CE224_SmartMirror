@@ -5,7 +5,7 @@ import time
 from collections import deque
 
 VERSION = 1
-ACTIONS = {'MEDIA_PLAYBACK', 'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
+ACTIONS = {'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
            'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO', 'TRIGGER_BACKEND_VISION', 'CLIENT_VISION_FRAME',
            'STOP_SPEAKING', 'INTERRUPT', 'STOP_TTS', 'PING', 'UI_APPLIED', 'PHOTO_GESTURE_FRAME'}
 PHOTO_ACTIONS = {'PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
@@ -21,7 +21,7 @@ def validate_command(data):
     if action not in ACTIONS:
         raise ProtocolError('unknown_action')
     data = dict(data, action=action)
-    for field in ('request_id', 'message_id', 'photo_session_id', 'playback_id', 'media_id', 'source_id'):
+    for field in ('request_id', 'message_id', 'photo_session_id'):
         if field in data and data[field] is not None and (not isinstance(data[field], str) or len(data[field]) > 128):
             raise ProtocolError('invalid_identifier')
     if action == 'UI_APPLIED' and data.get('phase', 'feedback') not in ('feedback', 'result'):
@@ -40,11 +40,6 @@ def validate_command(data):
         value = data.get('data_url')
         if not isinstance(value, str) or len(value) > 384 * 1024 or not value.startswith('data:image/jpeg;base64,'):
             raise ProtocolError('invalid_gesture_frame')
-    if action == 'MEDIA_PLAYBACK':
-        if data.get('state') not in ('loading', 'playing', 'paused', 'error', 'ended', 'stopped', 'waiting', 'buffering'):
-            raise ProtocolError('invalid_media_state')
-        if not data.get('playback_id'):
-            raise ProtocolError('missing_playback_id')
     if action in ('CLIENT_PHOTO_CAPTURED', 'CLIENT_VISION_FRAME'):
         value = data.get('data_url')
         if not isinstance(value, str) or len(value) > 6 * 1024 * 1024:

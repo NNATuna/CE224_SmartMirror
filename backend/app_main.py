@@ -16,14 +16,10 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# Thêm thư mục gốc dự án vào sys.path
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
 from backend.config import load_environment
 
 from backend.mirror_server import MirrorBackend
+from backend.voice.pulse_capture import input_sources
 from backend.voice.stt_service import get_stt_engine, HybridSTT
 from backend.voice.wakeword import get_wakeword_detector, WakeWordDetector
 
@@ -31,28 +27,26 @@ from backend.voice.wakeword import get_wakeword_detector, WakeWordDetector
 def detect_hardware(cam_index: int = 0, mic_index: Optional[int] = None) -> Tuple[str, str, bool]:
     """Phát hiện chi tiết thông tin phần cứng Microphone và Camera thực tế"""
     mic_name = "Microphone mặc định hệ thống"
-    try:
-        import sounddevice as sd
-        devices = sd.query_devices()
-        in_idx = mic_index
-        if in_idx is None:
-            # Ưu tiên tìm micro USB phần cứng thật
-            for idx, dev in enumerate(devices):
-                if dev.get("max_input_channels", 0) > 0:
-                    name_lower = dev.get("name", "").lower()
-                    if any(k in name_lower for k in ["usb", "composite", "webcam", "camera"]):
-                        in_idx = idx
-                        break
-        if in_idx is None:
-            in_idx = sd.default.device[0]
-
-        if in_idx is not None and 0 <= in_idx < len(devices):
-            d = devices[in_idx]
-            name = d.get("name", "Audio Device")
-            ch = d.get("max_input_channels", 1)
-            mic_name = f"#{in_idx} {name} ({ch} in)"
-    except Exception:
-        mic_name = f"Microphone (index {mic_index or 0})"
+    preference = os.getenv("MIC_PREFERRED_SOURCE", "").strip()
+    sources = input_sources(preference) if preference and mic_index is None else None
+    if sources:
+        source = sources[0]
+        mic_name = f"{source.description} ({'ưu tiên' if source.preferred else 'dự phòng'})"
+    else:
+        try:
+            import sounddevice as sd
+            devices = sd.query_devices()
+            in_idx = mic_index
+            if in_idx is None:
+                in_idx = next((idx for idx, dev in enumerate(devices)
+                               if dev.get('max_input_channels', 0) > 0 and any(
+                                   key in dev.get('name', '').lower() for key in ('usb', 'composite', 'webcam', 'camera')
+                               )), sd.default.device[0])
+            if in_idx is not None and 0 <= in_idx < len(devices):
+                d = devices[in_idx]
+                mic_name = f"#{in_idx} {d['name']} ({d['max_input_channels']} in)"
+        except Exception:
+            mic_name = f"Microphone (index {mic_index or 0})"
 
     cam_info = f"Camera index {cam_index} (Chưa mở)"
     cam_ready = False
@@ -236,11 +230,14 @@ async def run_app(args):
     def request_stop():
         stop_event.set()
         if not startup_complete: owner.cancel()
+    installed_signals = []
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
             loop.add_signal_handler(sig, request_stop)
         except NotImplementedError:
             pass
+        else:
+            installed_signals.append(sig)
     try:
         await backend.start_server()
         from backend.utils.execution import run_blocking
@@ -268,7 +265,7 @@ async def run_app(args):
             input_task.cancel()
             await asyncio.gather(input_task, return_exceptions=True)
         await backend.shutdown()
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        for sig in installed_signals:
             loop.remove_signal_handler(sig)
 
 
@@ -303,7 +300,3 @@ def main():
         asyncio.run(run_app(args))
     except KeyboardInterrupt:
         pass
-
-
-if __name__ == "__main__":
-    main()

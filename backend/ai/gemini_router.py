@@ -1,40 +1,15 @@
-"""
-====================================================================
-      AI ENGINE & NLU ROUTER (GOOGLE GEMINI 3.8 FLASH API)
-====================================================================
-Module trí tuệ nhân tạo trung tâm:
-1. NLU Router:
-   - Tiếp nhận câu nói/văn bản từ người dùng.
-   - Gửi yêu cầu tới Google Gemini 3.8 Flash API để phân tích ý định (Intent Classification).
-   - Tự động phân loại chính xác thành 1 trong 10 ACTION theo NLU Router Layout:
-       • NONE        : Hội thoại AI thông thường -> Bong bóng Bubble
-       • TAKE_PHOTO  : Yêu cầu chụp ảnh -> Đếm ngược 3s + Chụp webcam
-       • SEARCH (img): Tìm kiếm hình ảnh -> Popup ảnh web
-       • SEARCH (cam): Quét thị giác camera -> Phân tích vật thể
-       • PLAY_MEDIA  : Yêu cầu phát nhạc -> Trình phát mini
-       • SMART_HOME  : Điều khiển nhà thông minh -> Trạng thái thiết bị
-       • SYSTEM      : Đi ngủ (state 0), Thức dậy (state 1), Âm lượng
-       • GET_TIME / GET_DATE / SHOW_WEATHER / GET_CALENDAR
-2. Vision AI:
-   - Gửi khung hình webcam chụp được tới Gemini 3.8 Flash Vision
-     để nhận diện đồ vật thật và tạo nhãn nhãn đối tượng (Vision Tags).
-3. Fallback NLU Thông Minh:
-   - Khi chưa cấu hình GEMINI_API_KEY, hệ thống tự động kích hoạt
-     bộ phân tích cục bộ để test mượt mà mọi lệnh mà không bị gián đoạn.
-====================================================================
-"""
+"""Local and cloud intent routing, Gemini story streaming and image analysis."""
 
-import asyncio
-from backend.ai.intent_policy import fast_intent, validate_intent, safe_reply
+from backend.ai.intent_policy import ACTIONS, INTENT_TEXT_FIELDS, fast_intent, offline_concept_reply, validate_intent, safe_reply
 from backend.controllers.request_session import current_request
+from backend.services.holiday_service import HOLIDAY_NAMES, calculate_holiday_countdown as calculate_holiday_countdown
 from backend.utils.dates import local_now
 from backend.utils.execution import budget, remaining, check_budget, run_blocking, setting, sdk_http_options, retryable
-from datetime import datetime, date
 import json
 import os
 import re
 import sys
-from typing import Dict, Any, Optional, List
+from typing import Dict, Any, Optional
 
 import warnings
 warnings.filterwarnings("ignore")
@@ -62,11 +37,45 @@ try:
 except ImportError:
     HAS_GENAI = False
 
+_CLOUD_INTENT_RULES = f"""
+Chọn tác vụ theo thông tin người dùng muốn biết. Câu hỏi định nghĩa, ý nghĩa, nguồn gốc, so sánh
+hoặc chỉ nêu tên ngày lễ trả action NONE và giải thích bằng tiếng Việt.
+Ví dụ "Ngày Phụ nữ Việt Nam là gì?" trả NONE.
+Với câu hỏi "vì sao" hoặc "như thế nào" về một chủ đề, trả lời trực tiếp nguyên nhân hoặc quá trình được hỏi.
+Hỏi ngày một dịp lễ diễn ra trả GET_DATE kèm holiday_id.
+Hỏi còn bao lâu hoặc bao nhiêu ngày đến dịp lễ trả COUNTDOWN_HOLIDAY kèm holiday_id.
+Hỏi cả ngày diễn ra và số ngày còn lại cũng dùng COUNTDOWN_HOLIDAY.
+Backend tính ngày và số ngày từ lịch cục bộ. Với hai tác vụ ngày lễ, dùng holiday_year là năm
+dương lịch nếu người dùng chỉ định một năm hoặc nói "năm nay", "năm sau". Khi người dùng không
+chỉ định năm, bỏ qua trường holiday_year. Dùng một trong các mã ngày lễ sau:
+{', '.join(f'{key} = {name}' for key, name in HOLIDAY_NAMES.items())}.
+"""
+_NLU_RESPONSE_SCHEMA = {
+    'type': 'object',
+    'required': ['action'],
+    'properties': {
+        'action': {'type': 'string', 'enum': sorted(ACTIONS)},
+        **{field: {'type': 'string'} for field in INTENT_TEXT_FIELDS},
+        'holiday_id': {'type': 'string', 'enum': sorted(HOLIDAY_NAMES)},
+        'holiday_year': {'type': 'integer'},
+        'countdown': {'type': 'integer'},
+        'state': {'anyOf': [{'type': 'integer'}, {'type': 'string'}]},
+        'volume': {'type': 'number'},
+        'volume_delta': {'type': 'number'},
+        'facts': {'type': 'array', 'items': {'type': 'string'}},
+        'devices': {
+            'type': 'array',
+            'items': {'type': 'object', 'required': ['name', 'status'],
+                      'properties': {'name': {'type': 'string'}, 'status': {'type': 'string'}}},
+        },
+    },
+}
+
 NLU_SYSTEM_INSTRUCTION = """
 Bạn là hệ thống trí tuệ nhân tạo NLU Router điều khiển Gương thông minh MagicMirror (Smart Mirror).
 Người dùng sẽ nói hoặc gửi câu lệnh bằng tiếng Việt. Nhiệm vụ của bạn là:
-1. Phân loại ý định của người dùng vào ĐÚNG 1 trong 10 ACTION sau:
-   - NONE: Hội thoại thông thường, trò chuyện, hỏi đáp kiến thức chung, chào hỏi, chúc ngày mới.
+1. Chọn đúng một action theo yêu cầu của người dùng:
+   - NONE: Hội thoại và hỏi đáp kiến thức chung. Hãy giải thích trực tiếp các câu hỏi về khái niệm như "thời tiết là gì?", "thời tiết khác khí hậu như thế nào?" hoặc "lịch trình là gì?".
    - TAKE_PHOTO: Người dùng bảo chụp ảnh, chụp hình, chụp selfie, chụp ảnh cho tôi, mở camera, bật camera, mở máy ảnh, soi gương.
    - SEARCH:
        * target = "web_image": Người dùng muốn xem ảnh hoặc tìm hiểu về một con vật, đồ vật, thực thể, danh lam, hoa lá, nhân vật, vũ trụ... (ví dụ: "cho tôi xem ảnh con trâu", "tìm ảnh loài chó", "tháp eiffel", "con voi", "hoa sen").
@@ -79,15 +88,15 @@ Người dùng sẽ nói hoặc gửi câu lệnh bằng tiếng Việt. Nhiệm
        * target = "camera": Người dùng yêu cầu nhận diện vật thể trước gương (ví dụ: "Xem đây là cái gì", "quét camera", "nhìn vật này").
    - PLAY_MEDIA: Bật nhạc, phát bài hát, nghe nhạc hoặc tắt/dừng nhạc (ví dụ: "Bật bài Nơi này có anh", "tắt nhạc đi", "dừng phát nhạc").
        * Khi bật nhạc: state = "playing", title = tên bài hát, artist = ca sĩ (nếu có).
-       * Khi tắt/dừng nhạc: state = "paused" hoặc "stopped".
+       * Khi tạm dừng: state = "paused". Khi tắt/dừng: state = "stopped". Khi phát tiếp bài hiện tại: state = "resume".
    - SMART_HOME: Bật/tắt đèn, máy lạnh, khóa cửa phòng (ví dụ: "Bật đèn phòng khách", "tắt điều hòa", "khóa cửa").
    - SYSTEM:
        * Đi ngủ, tắt màn hình, tắt gương -> state = 0
        * Thức dậy, bật màn hình, mở gương -> state = 1
        * Tăng/giảm âm lượng -> volume = 0.0 đến 1.0
-   - SHOW_WEATHER: Hỏi thời tiết hiện tại hoặc dự báo. Trích xuất tên thành phố vào 'query' (mặc định 'TP. Hồ Chí Minh').
+   - SHOW_WEATHER: Hỏi số liệu thời tiết hiện tại hoặc dự báo. 'query' chỉ chứa tên địa điểm, giữ dấu tiếng Việt và bỏ cụm chỉ ngày. Để trống nếu người dùng không nói địa điểm.
    - GET_TIME: Hỏi bây giờ là mấy giờ.
-   - GET_DATE: Hỏi hôm nay là ngày mấy, thứ mấy.
+   - GET_DATE: Hỏi thứ hoặc ngày. Với ngày thông thường, trích cụm ngày/thứ tiếng Việt vào 'query' nếu câu hỏi chỉ định.
    - REFRESH_CALENDAR: Yêu cầu cập nhật, làm mới, tải lại hoặc đồng bộ lịch từ máy chủ. Không dùng cho câu hỏi xem lịch thông thường.
    - GET_CALENDAR: Hỏi lịch làm việc, sự kiện, thời khóa biểu, lịch học hôm nay hoặc ngày bất kỳ (ví dụ: "lịch trình hôm nay", "ngày mai có học gì không", "thứ sáu có lịch gì"). Trích xuất ngày hoặc cụm thời gian vào 'query' (ví dụ: 'hôm nay', 'ngày mai', 'thứ sáu', 'ngày 10/10').
 
@@ -101,269 +110,13 @@ Người dùng sẽ nói hoặc gửi câu lệnh bằng tiếng Việt. Nhiệm
    - Nếu là câu hỏi bạn KHÔNG BIẾT hoặc thông tin thời gian thực bạn không có dữ liệu (như giá vàng hôm nay, vé số, tỷ số bóng đá trực tiếp, sự kiện đang diễn ra): Trả lời dứt khoát rằng bạn chưa có thông tin thời gian thực về vấn đề này. Tuyệt đối không hứa hẹn sẽ tìm hiểu.
    - Với SHOW_WEATHER, GET_TIME, GET_DATE, GET_CALENDAR: Hệ thống gương đã có module widget chuyên dụng hiển thị ở các góc, response_text chỉ cần 1 câu chào/xác nhận thật ngắn gọn.
 
-QUY TẮC ĐỊNH DẠNG ĐẦU RA:
-Bắt buộc trả về duy nhất định dạng JSON thuần túy (không bọc trong markdown codeblocks):
-{
-  "action": "NONE" | "TAKE_PHOTO" | "SEARCH" | "PLAY_MEDIA" | "SMART_HOME" | "SYSTEM" | "SHOW_WEATHER" | "GET_TIME" | "GET_DATE" | "GET_CALENDAR" | "REFRESH_CALENDAR",
-  "response_text": "Câu trả lời ngắn gọn để trợ lý đọc hoặc hiển thị lên gương",
-  "target": "web_image" | "camera" | null,
-  "query": "từ khóa tìm kiếm hoặc tên địa điểm nếu có",
-  "entity_name": "Tên thực thể chuẩn tiếng Việt",
-  "english_keyword": "từ khóa tiếng Anh để tra cứu ảnh chất lượng cao",
-  "scientific_name": "Tên khoa học hoặc phân loại",
-  "summary": "Tóm tắt 2-3 câu giàu tri thức cho thẻ thông tin",
-  "facts": ["Fact 1", "Fact 2", "Fact 3"],
-  "title": "tên bài hát nếu có",
-  "artist": "tên ca sĩ nếu có",
-  "devices": [{"name": "Đèn phòng khách", "status": "ON"}],
-  "state": "playing" | "paused" | 0 | 1 | null,
-  "volume": null
-}
-"""
+Trả JSON theo schema, chỉ gồm action và các trường có giá trị cho yêu cầu.
+Với action NONE, điền câu trả lời trong response_text.
+""" + _CLOUD_INTENT_RULES
 
 def _load_env_file():
     from backend.config import load_environment
     load_environment()
-
-# ====================================================================
-# BỘ TÍNH TOÁN NGÀY LỄ THỰC TẾ (REAL-TIME HOLIDAY COUNTDOWN ENGINE)
-# ====================================================================
-LUNAR_HOLIDAYS = {
-    "tet_nguyen_dan": {
-        2025: date(2025, 1, 29),
-        2026: date(2026, 2, 17),
-        2027: date(2027, 2, 6),
-        2028: date(2028, 1, 26),
-        2029: date(2029, 2, 13),
-        2030: date(2030, 2, 3),
-    },
-    "gio_to": {
-        2025: date(2025, 4, 7),
-        2026: date(2026, 4, 26),
-        2027: date(2027, 4, 16),
-        2028: date(2028, 4, 4),
-        2029: date(2029, 4, 23),
-        2030: date(2030, 4, 12),
-    },
-    "trung_thu": {
-        2025: date(2025, 10, 6),
-        2026: date(2026, 9, 25),
-        2027: date(2027, 9, 15),
-        2028: date(2028, 10, 3),
-        2029: date(2029, 9, 22),
-        2030: date(2030, 9, 12),
-    }
-}
-
-def calculate_holiday_countdown(query: str, ref_date: Optional[date] = None) -> Optional[Dict[str, Any]]:
-    """
-    Tính toán số ngày thực tế còn lại đến các dịp lễ lớn của Việt Nam và Quốc tế.
-    Trả về Dict với action='COUNTDOWN_HOLIDAY' và câu trả lời chính xác 100%.
-    """
-    if not query:
-        return None
-    today = ref_date or local_now().date()
-    q = query.lower().strip()
-
-    # Nhận diện người dùng muốn hỏi đếm ngược ngày lễ
-    is_asking_countdown = any(k in q for k in [
-        "còn bao nhiêu ngày", "mấy ngày nữa", "bao lâu nữa", "bao nhiêu ngày nữa",
-        "mấy ngày tới", "khi nào tới", "khi nào đến", "sắp tới", "đếm ngược", "bao nhiêu ngày tới",
-        "còn mấy ngày"
-    ]) or any(k in q for k in ["tết chưa", "noel chưa", "noen chưa"])
-
-    table = ('trung_thu' if 'trung thu' in q else 'gio_to' if any(word in q for word in ('giỗ tổ', 'hùng vương'))
-             else 'tet_nguyen_dan' if 'tết' in q and not any(word in q for word in ('dương', 'tây')) else None)
-    if table and today > max(LUNAR_HOLIDAYS[table].values()):
-        return {'action': 'NONE', 'status': 'unavailable', 'source': 'local_holiday_table',
-                'response_text': 'Bảng ngày lễ âm lịch cục bộ chưa có dữ liệu cho thời điểm này.'}
-
-    # 1. Tết Nguyên Đán (Tết Âm Lịch)
-    if any(k in q for k in ["tết nguyên đán", "tết âm", "tết ta", "tết cổ truyền", "năm mới âm lịch"]) or (
-        "tết" in q and not any(k in q for k in ["dương", "tây", "trung thu"]) and (is_asking_countdown or "mùng 1" in q or "nghỉ tết" in q)
-    ):
-        target = None
-        for y in sorted(LUNAR_HOLIDAYS["tet_nguyen_dan"].keys()):
-            h_date = LUNAR_HOLIDAYS["tet_nguyen_dan"][y]
-            if h_date >= today:
-                target = h_date
-                break
-        if target:
-            diff = (target - today).days
-            target_str = target.strftime("%d/%m/%Y")
-            name = f"Tết Nguyên Đán {target.year}"
-            if diff == 0:
-                resp = f"Hôm nay chính là mùng 1 {name}! Chúc bạn và gia đình năm mới an khang thịnh vượng!"
-            elif diff == 1:
-                resp = f"Chỉ còn đúng 1 ngày nữa là đến {name} ({target_str}) rồi!"
-            else:
-                resp = f"Còn {diff} ngày nữa là đến {name} (mùng 1 Tết nhằm ngày {target_str})."
-            return {
-                "action": "COUNTDOWN_HOLIDAY",
-                "holiday": name,
-                "days_left": diff,
-                "target_date": target_str,
-                "response_text": resp
-            }
-
-    # 2. Giáng Sinh / Noel
-    if any(k in q for k in ["noel", "giáng sinh", "noen", "christmas"]):
-        target = date(today.year, 12, 25)
-        if target < today:
-            target = date(today.year + 1, 12, 25)
-        diff = (target - today).days
-        target_str = target.strftime("%d/%m/%Y")
-        name = "Lễ Giáng Sinh (Noel)"
-        if diff == 0:
-            resp = f"Hôm nay chính là {name}! Chúc bạn một mùa Giáng Sinh ấm áp và an lành!"
-        elif diff == 1:
-            resp = f"Chỉ còn đúng 1 ngày nữa là đến {name} rồi bạn nhé!"
-        else:
-            resp = f"Còn {diff} ngày nữa là đến {name} ({target_str})."
-        return {
-            "action": "COUNTDOWN_HOLIDAY",
-            "holiday": name,
-            "days_left": diff,
-            "target_date": target_str,
-            "response_text": resp
-        }
-
-    # 3. Tết Dương Lịch / Năm Mới
-    if any(k in q for k in ["tết dương", "tết tây", "tết dương lịch", "năm mới dương lịch"]):
-        target = date(today.year + 1, 1, 1) if today >= date(today.year, 1, 1) else date(today.year, 1, 1)
-        diff = (target - today).days
-        target_str = target.strftime("%d/%m/%Y")
-        name = f"Tết Dương Lịch {target.year}"
-        if diff == 0:
-            resp = f"Hôm nay là {name}! Chúc bạn một năm mới tràn ngập niềm vui và thành công!"
-        elif diff == 1:
-            resp = f"Chỉ còn 1 ngày nữa là bước sang {name} rồi!"
-        else:
-            resp = f"Còn {diff} ngày nữa là đến {name} ({target_str})."
-        return {
-            "action": "COUNTDOWN_HOLIDAY",
-            "holiday": name,
-            "days_left": diff,
-            "target_date": target_str,
-            "response_text": resp
-        }
-
-    # 4. 30/4 & 1/5
-    if any(k in q for k in ["30/4", "30 tháng 4", "giải phóng", "1/5", "1 tháng 5", "lao động"]):
-        target = date(today.year, 4, 30)
-        if target < today:
-            target = date(today.year + 1, 4, 30)
-        diff = (target - today).days
-        target_str = target.strftime("%d/%m/%Y")
-        name = "Kỳ nghỉ lễ 30/4 và 1/5"
-        if diff == 0:
-            resp = f"Hôm nay là Ngày Giải phóng miền Nam 30/4! Chúc bạn có kỳ nghỉ lễ thật vui vẻ!"
-        else:
-            resp = f"Còn {diff} ngày nữa là đến {name} ({target_str})."
-        return {
-            "action": "COUNTDOWN_HOLIDAY",
-            "holiday": name,
-            "days_left": diff,
-            "target_date": target_str,
-            "response_text": resp
-        }
-
-    # 5. Quốc khánh 2/9
-    if any(k in q for k in ["quốc khánh", "2/9", "2 tháng 9"]):
-        target = date(today.year, 9, 2)
-        if target < today:
-            target = date(today.year + 1, 9, 2)
-        diff = (target - today).days
-        target_str = target.strftime("%d/%m/%Y")
-        name = "Ngày Quốc khánh Việt Nam (2/9)"
-        if diff == 0:
-            resp = f"Hôm nay là {name}! Chúc mừng ngày Tết Độc Lập của dân tộc!"
-        else:
-            resp = f"Còn {diff} ngày nữa là đến {name} ({target_str})."
-        return {
-            "action": "COUNTDOWN_HOLIDAY",
-            "holiday": name,
-            "days_left": diff,
-            "target_date": target_str,
-            "response_text": resp
-        }
-
-    # 6. Giỗ Tổ Hùng Vương (10/3 Âm lịch)
-    if any(k in q for k in ["giỗ tổ", "hùng vương", "10/3 âm"]):
-        target = None
-        for y in sorted(LUNAR_HOLIDAYS["gio_to"].keys()):
-            h_date = LUNAR_HOLIDAYS["gio_to"][y]
-            if h_date >= today:
-                target = h_date
-                break
-        if target:
-            diff = (target - today).days
-            target_str = target.strftime("%d/%m/%Y")
-            name = f"Lễ Giỗ Tổ Hùng Vương {target.year}"
-            resp = f"Còn {diff} ngày nữa là đến {name} (mùng 10 tháng 3 Âm lịch, ngày {target_str})." if diff > 0 else f"Hôm nay là {name}!"
-            return {
-                "action": "COUNTDOWN_HOLIDAY",
-                "holiday": name,
-                "days_left": diff,
-                "target_date": target_str,
-                "response_text": resp
-            }
-
-    # 7. Tết Trung Thu (15/8 Âm lịch)
-    if any(k in q for k in ["trung thu", "tết thiếu nhi", "rằm tháng tám", "rằm tháng 8"]):
-        target = None
-        for y in sorted(LUNAR_HOLIDAYS["trung_thu"].keys()):
-            h_date = LUNAR_HOLIDAYS["trung_thu"][y]
-            if h_date >= today:
-                target = h_date
-                break
-        if target:
-            diff = (target - today).days
-            target_str = target.strftime("%d/%m/%Y")
-            name = f"Tết Trung Thu {target.year}"
-            resp = f"Còn {diff} ngày nữa là đến {name} (Rằm tháng Tám ngày {target_str})." if diff > 0 else f"Hôm nay là {name}!"
-            return {
-                "action": "COUNTDOWN_HOLIDAY",
-                "holiday": name,
-                "days_left": diff,
-                "target_date": target_str,
-                "response_text": resp
-            }
-
-    # 8. Ngày Phụ Nữ Việt Nam (20/10) & Quốc tế Phụ Nữ (8/3)
-    if any(k in q for k in ["20/10", "20 tháng 10", "phụ nữ việt nam"]):
-        target = date(today.year, 10, 20)
-        if target < today:
-            target = date(today.year + 1, 10, 20)
-        diff = (target - today).days
-        target_str = target.strftime("%d/%m/%Y")
-        name = "Ngày Phụ nữ Việt Nam (20/10)"
-        resp = f"Còn {diff} ngày nữa là đến {name} ({target_str})." if diff > 0 else f"Hôm nay là {name}!"
-        return {
-            "action": "COUNTDOWN_HOLIDAY",
-            "holiday": name,
-            "days_left": diff,
-            "target_date": target_str,
-            "response_text": resp
-        }
-
-    if any(k in q for k in ["8/3", "8 tháng 3", "quốc tế phụ nữ"]):
-        target = date(today.year, 3, 8)
-        if target < today:
-            target = date(today.year + 1, 3, 8)
-        diff = (target - today).days
-        target_str = target.strftime("%d/%m/%Y")
-        name = "Ngày Quốc tế Phụ nữ (8/3)"
-        resp = f"Còn {diff} ngày nữa là đến {name} ({target_str})." if diff > 0 else f"Hôm nay là {name}!"
-        return {
-            "action": "COUNTDOWN_HOLIDAY",
-            "holiday": name,
-            "days_left": diff,
-            "target_date": target_str,
-            "response_text": resp
-        }
-
-    return None
 
 class AIEngine:
     def __init__(self, api_key: Optional[str] = None):
@@ -379,7 +132,7 @@ class AIEngine:
         if HAS_GENAI and self.api_key:
             try:
                 self.client = genai.Client(api_key=self.api_key)
-                print("[🤖 AI Engine] Đã kết nối thành công với Google Gemini API (Model: gemini-3.5-flash-lite / gemini-3.5-flash)!")
+                print("[🤖 AI Engine] Đã khởi tạo Gemini Client (gemini-3.5-flash-lite / gemini-3.5-flash).")
             except Exception as e:
                 print(f"[!] Lỗi khởi tạo Gemini Client: {e}")
                 self.client = None
@@ -400,11 +153,7 @@ class AIEngine:
         return self.client is not None
 
     async def process_user_input(self, user_text: str) -> Dict[str, Any]:
-        """
-        Xử lý câu nói của người dùng:
-        - Nếu có Gemini API: Gọi Gemini 3.8 Flash phân tích Intent NLU & sinh câu trả lời.
-        - Nếu chưa có API Key: Dùng Fallback NLU để phân loại chính xác các lệnh mẫu.
-        """
+        """Use local rules for clear requests and cloud NLU for open questions."""
         user_text = user_text.strip()
         if not user_text:
             return {
@@ -413,11 +162,8 @@ class AIEngine:
             }
 
         previous = getattr(self, '_last_intent', None)
-        local = fast_intent(user_text, previous)
-        if local is None:
-            local = calculate_holiday_countdown(user_text)
-        if local is not None:
-            result = validate_intent(local, user_text) or safe_reply()
+        result = validate_intent(fast_intent(user_text, previous), user_text)
+        if result is not None:
             result['_tier'] = 'Tier 1: Validated Local'
             return self._remember_intent(result)
         deadline = budget(setting('NLU_TIMEOUT', 8))
@@ -425,13 +171,16 @@ class AIEngine:
             return await self._cloud_intent(user_text)
 
     async def _cloud_intent(self, user_text):
-        for enabled, provider, lane in ((self.groq_api_key, self._call_groq_nlu, 'nlu.groq'),
-                                        (self.client, self._call_gemini_nlu, 'nlu.gemini')):
+        providers = (
+            (self.groq_api_key, self._call_groq_nlu, 'nlu.groq', setting('PROVIDER_TIMEOUT', 4)),
+            (self.client, self._call_gemini_nlu, 'nlu.gemini', setting('NLU_TIMEOUT', 8)),
+        )
+        for enabled, provider, lane, timeout in providers:
             if not enabled:
                 continue
             try:
                 result = validate_intent(await run_blocking(provider, user_text, key=lane,
-                    timeout=setting('PROVIDER_TIMEOUT', 4), breaker=True), user_text)
+                    timeout=timeout, breaker=True), user_text)
                 if result is not None:
                     return self._remember_intent(result)
             except Exception as exc:
@@ -468,18 +217,21 @@ class AIEngine:
         sys_prompt = (
             "You are an expert NLU classifier for a Smart Mirror (MagicMirror).\n"
             "Analyze the Vietnamese user command and classify it into EXACTLY ONE action:\n"
-            "- NONE: chit-chat, general questions, open conversation, stories.\n"
+            "- NONE: chit-chat and knowledge questions. Explain definitions directly, e.g. 'thời tiết là gì?', 'thời tiết khác khí hậu như thế nào?', or 'lịch trình là gì?'.\n"
             "- TAKE_PHOTO: take photo, camera selfie, preview.\n"
             "- SEARCH: target='camera' (inspect object) or target='web_image' (search entity photo/image). query=keyword.\n"
-            "- PLAY_MEDIA: play or stop music. state='playing'|'stopped', title=song title.\n"
+            "- PLAY_MEDIA: play, pause, resume or stop music. state='playing'|'paused'|'resume'|'stopped', title=song title.\n"
             "- SMART_HOME: control lights/fan/AC/door. devices=[{'name': '...', 'status': 'ON'|'OFF'}].\n"
             "- SYSTEM: state=0 (sleep), state=1 (wake), volume=0.0-1.0.\n"
-            "- SHOW_WEATHER: query=city name (default 'TP. Hồ Chí Minh').\n"
+            "- SHOW_WEATHER: actual conditions or forecast. Put only the place name in query, keeping accents. Leave query empty when no place is requested.\n"
             "- GET_TIME: ask time.\n"
-            "- GET_DATE: ask date.\n"
+            "- GET_DATE: ask for the weekday or date. For ordinary dates, put the Vietnamese date or weekday expression in query if specified.\n"
             "- GET_CALENDAR: ask schedule, timetable.\n"
             "- REFRESH_CALENDAR: explicitly refresh or synchronize the calendar from the server.\n\n"
-            "Output ONLY valid raw JSON with keys: action (REQUIRED), response_text (Vietnamese, 1-2 short sentences, natural, no markdown), target, query, devices, state, volume."
+            f"Today on the mirror is {local_now():%d/%m/%Y}.\n"
+            f"{_CLOUD_INTENT_RULES}\n"
+            "Output ONLY valid raw JSON with keys: action (REQUIRED), response_text (Vietnamese, natural, no markdown), "
+            "target, query, devices, state, volume, holiday_id, holiday_year."
         )
 
         for m in models_to_try[:2]:
@@ -533,12 +285,10 @@ class AIEngine:
 
     def _call_gemini_nlu(self, prompt: str) -> Optional[Dict[str, Any]]:
         """Gửi prompt tới Gemini API với cấu hình JSON Output và tự động chuyển model dự phòng"""
-        models_to_try = [
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
-            "gemini-flash-lite-latest",
-            "gemini-flash-latest"
-        ]
+        models_to_try = (
+            ("gemini-3.5-flash-lite", types.ThinkingLevel.MINIMAL),
+            ("gemini-3.5-flash", types.ThinkingLevel.LOW),
+        )
         last_error = None
 
         # Tiêm ngày giờ thời gian thực vào System Instruction
@@ -554,18 +304,20 @@ class AIEngine:
             f"- Khi người dùng hỏi về thời gian, ngày tháng, đếm ngược ngày lễ hay sự kiện, hãy căn cứ vào mốc thời gian thực này để trả lời chuẩn xác."
         )
 
-        for model_name in models_to_try[:2]:
+        for model_name, thinking_level in models_to_try:
             check_budget()
             try:
                 response = self.client.models.generate_content(
                     model=model_name,
                     contents=prompt,
                     config=types.GenerateContentConfig(
-                        http_options=sdk_http_options(),
+                        http_options=sdk_http_options(setting('NLU_TIMEOUT', 8)),
                         system_instruction=dynamic_instruction,
                         response_mime_type="application/json",
+                        response_json_schema=_NLU_RESPONSE_SCHEMA,
+                        thinking_config=types.ThinkingConfig(thinking_level=thinking_level),
                         temperature=0.1,
-                        max_output_tokens=300
+                        max_output_tokens=1024,
                     )
                 )
                 raw_text = response.text
@@ -609,31 +361,33 @@ class AIEngine:
             yield "Hiện tại hệ thống đang ở chế độ ngoại tuyến nên chưa thể kết nối luồng kể chuyện."
             return
 
-        models_to_try = [
-            "gemini-3.5-flash-lite",
-            "gemini-3.5-flash",
-            "gemini-flash-lite-latest"
-        ]
+        models_to_try = (
+            ("gemini-3.5-flash", types.ThinkingLevel.LOW),
+            ("gemini-3.5-flash-lite", types.ThinkingLevel.MINIMAL),
+        )
 
         system_prompt = (
             "Bạn là trợ lý gương thông minh Magic Mirror. "
             "Hãy trả lời hoặc kể câu chuyện theo yêu cầu của người dùng bằng tiếng Việt tự nhiên, ấm áp, sinh động và cuốn hút. "
             "Câu từ gãy gọn, giàu cảm xúc, văn phong khẩu ngữ mượt mà. "
+            "Nếu người dùng không yêu cầu độ dài, hãy kể một câu chuyện trọn vẹn trong khoảng 6 đến 10 câu. "
             "Tuyệt đối không dùng markdown, gạch đầu dòng, dấu sao hay ký hiệu toán học."
         )
 
         emitted = False
-        for m in models_to_try[:2]:
+        for model, thinking_level in models_to_try:
             check_budget()
             try:
+                finish_reason = None
                 stream = self.client.models.generate_content_stream(
-                    model=m,
+                    model=model,
                     contents=prompt,
                     config=types.GenerateContentConfig(
-                        http_options=sdk_http_options(),
+                        http_options=sdk_http_options(20, server_timeout=remaining(60)),
                         system_instruction=system_prompt,
+                        thinking_config=types.ThinkingConfig(thinking_level=thinking_level),
                         temperature=0.7,
-                        max_output_tokens=600
+                        max_output_tokens=3072,
                     )
                 )
                 for chunk in stream:
@@ -641,9 +395,15 @@ class AIEngine:
                         check_budget()
                         emitted = True
                         yield chunk.text
+                    if chunk and chunk.candidates:
+                        finish_reason = chunk.candidates[0].finish_reason or finish_reason
+                if finish_reason == types.FinishReason.MAX_TOKENS:
+                    raise ValueError('Story reached the output token limit')
+                if not emitted:
+                    raise ValueError('Empty story stream')
                 return
             except Exception as e:
-                print(f'[Story] Provider failed: {type(e).__name__}')
+                print(f"[Story] {model} failed: {getattr(e, 'code', None) or type(e).__name__}")
                 if emitted or not retryable(e):
                     raise
                 continue
@@ -651,8 +411,9 @@ class AIEngine:
         yield "Tạm thời không thể kết nối tới luồng kể chuyện của máy chủ AI."
 
     def _fallback_nlu_matcher(self, text: str) -> Dict[str, Any]:
-        result = fast_intent(text, getattr(self, '_last_intent', None)) or safe_reply(
-            'Tôi chưa hiểu rõ yêu cầu khi dịch vụ AI không khả dụng. Bạn nói cụ thể hơn nhé.')
+        result = (fast_intent(text, getattr(self, '_last_intent', None))
+                  or offline_concept_reply(text)
+                  or safe_reply('Tôi chưa hiểu rõ yêu cầu khi dịch vụ AI không khả dụng. Bạn nói cụ thể hơn nhé.'))
         result = validate_intent(result, text) or safe_reply()
         result['_tier'] = 'Tier 4: Validated Offline'
         return result
@@ -664,7 +425,6 @@ class AIEngine:
                     'observed_at': local_now().isoformat(), 'summary': 'Chưa kết nối được dịch vụ nhận diện hình ảnh.'}
 
         try:
-            loop = asyncio.get_running_loop()
             def _call_vision():
                 # Tối ưu kích thước ảnh (Nén nhanh 640px JPEG để giảm 75% thời gian upload và inference)
                 try:
@@ -696,60 +456,74 @@ class AIEngine:
                    "summary": "Mô tả ngắn gọn..."
                 }
                 """
-                models_to_try = [
-                    "gemini-3.5-flash-lite",
-                    "gemini-3.5-flash",
-                    "gemini-flash-lite-latest"
-                ]
-                response = None
-                for m in models_to_try[:2]:
+                models_to_try = (
+                    ("gemini-3.5-flash-lite", types.ThinkingLevel.MINIMAL),
+                    ("gemini-3.5-flash", types.ThinkingLevel.LOW),
+                )
+                schema = {
+                    "type": "object",
+                    "properties": {
+                        "detections": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {"label": {"type": "string"}},
+                                "required": ["label"],
+                            },
+                        },
+                        "summary": {"type": "string"},
+                    },
+                    "required": ["detections", "summary"],
+                }
+                last_error = None
+                for model, thinking_level in models_to_try:
                     check_budget()
                     try:
                         response = self.client.models.generate_content(
-                            model=m,
+                            model=model,
                             contents=[
                                 types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
                                 vision_prompt
                             ],
                             config=types.GenerateContentConfig(
-                        http_options=sdk_http_options(),
+                                http_options=sdk_http_options(8),
                                 response_mime_type="application/json",
+                                response_json_schema=schema,
+                                thinking_config=types.ThinkingConfig(thinking_level=thinking_level),
                                 temperature=0.1,
-                                max_output_tokens=150
+                                max_output_tokens=512,
                             )
                         )
-                        if response and response.text:
-                            break
-                    except Exception:
-                        continue
+                        if not response or not response.text:
+                            raise ValueError('Empty vision response')
 
-                if not response or not response.text:
-                    raise RuntimeError("Không nhận được phản hồi Vision từ Gemini")
-
-                clean_text = response.text.strip()
-                if clean_text.startswith("```"):
-                    clean_text = re.sub(r"^```(?:json)?\n", "", clean_text)
-                    clean_text = re.sub(r"\n```$", "", clean_text)
-                parsed = json.loads(clean_text)
-                if isinstance(parsed, list) and len(parsed) > 0 and isinstance(parsed[0], dict):
-                    parsed = parsed[0]
-                if not isinstance(parsed, dict) or not isinstance(parsed.get('detections'), list):
-                    raise ValueError('Invalid vision result')
-                detections = []
-                for item in parsed['detections']:
-                    if not isinstance(item, dict) or not isinstance(item.get('label'), str):
-                        raise ValueError('Invalid vision label')
-                    if item['label'].strip():
-                        detections.append({'label': item['label'].strip()})
-                summary = parsed.get('summary')
-                return {'status': 'available' if detections else 'empty', 'source': 'gemini_vision',
-                        'detections': detections, 'summary': summary if isinstance(summary, str) else ''}
+                        clean_text = response.text.strip()
+                        if clean_text.startswith("```"):
+                            clean_text = re.sub(r"^```(?:json)?\n", "", clean_text)
+                            clean_text = re.sub(r"\n```$", "", clean_text)
+                        parsed = json.loads(clean_text)
+                        if isinstance(parsed, list) and parsed and isinstance(parsed[0], dict):
+                            parsed = parsed[0]
+                        if not isinstance(parsed, dict) or not isinstance(parsed.get('detections'), list):
+                            raise ValueError('Invalid vision result')
+                        detections = []
+                        for item in parsed['detections']:
+                            if not isinstance(item, dict) or not isinstance(item.get('label'), str):
+                                raise ValueError('Invalid vision label')
+                            if item['label'].strip():
+                                detections.append({'label': item['label'].strip()})
+                        summary = parsed.get('summary')
+                        return {'status': 'available' if detections else 'empty', 'source': 'gemini_vision',
+                                'detections': detections, 'summary': summary if isinstance(summary, str) else ''}
+                    except Exception as exc:
+                        last_error = exc
+                raise last_error
 
             result = await run_blocking(_call_vision, key='vision.gemini', timeout=setting('VISION_TIMEOUT', 15), breaker=True)
             result['observed_at'] = local_now().isoformat()
             return result
         except Exception as e:
-            print(f"[!] Gemini Vision failed: {type(e).__name__}")
+            print(f"[!] Gemini Vision failed: {getattr(e, 'code', None) or type(e).__name__}")
             return {'status': 'unavailable', 'source': 'gemini_vision', 'detections': [],
                     'observed_at': local_now().isoformat(),
                     'summary': 'Không thể nhận diện hình ảnh lúc này. Bạn thử lại sau nhé.'}

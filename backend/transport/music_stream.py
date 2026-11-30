@@ -118,7 +118,8 @@ class MusicStream:
             actual_id = content_id(info)
             if media_id and actual_id != media_id:
                 return web.Response(status=502, text='Nguồn không khớp mã nội dung', headers=CORS)
-            async with self._writer(actual_id, bool(requested)):
+            partial_request = requested not in (None, 'bytes=0-') or request.method == 'HEAD'
+            async with self._writer(actual_id, partial_request):
                 if actual_id:
                     cached = await run_blocking(self.cache.get, actual_id, key='music.cache', timeout=5)
                     if cached:
@@ -166,11 +167,15 @@ class MusicStream:
                         if not (mime.startswith('audio/') or mime in ('video/mp4', 'video/webm', 'application/octet-stream')):
                             return web.Response(status=502, text='Nguồn không phải audio', headers=CORS)
                         length = int(upstream.headers['Content-Length']) if 'Content-Length' in upstream.headers else None
-                        expected_size = info.get('filesize')
-                        if upstream.status == 200 and type(expected_size) is int and expected_size > 0 and length is not None and length != expected_size:
-                            return web.Response(status=502, text='Kích thước nguồn thay đổi', headers=CORS)
                         if length is not None and length <= 0:
                             return web.Response(status=502, text='Audio rỗng', headers=CORS)
+                        # mpv starts at byte zero. Cache only if the response accounts for the whole object.
+                        full_response = upstream.status == 200 or (requested == 'bytes=0-' and length is not None
+                            and upstream.headers.get('Content-Range') == f'bytes 0-{length - 1}/{length}')
+                        expected_size = info.get('filesize')
+                        if (full_response and type(expected_size) is int and expected_size > 0
+                                and length is not None and length != expected_size):
+                            return web.Response(status=502, text='Kích thước nguồn thay đổi', headers=CORS)
                         if method == 'HEAD':
                             return web.Response(status=upstream.status, headers={**CORS, **{
                                 key: upstream.headers[key] for key in ('Content-Type', 'Content-Length', 'Content-Range') if key in upstream.headers}})
@@ -188,7 +193,8 @@ class MusicStream:
                             if key in upstream.headers: passthrough[key] = upstream.headers[key]
                         response = web.StreamResponse(status=upstream.status, headers=passthrough)
                         await response.prepare(request)
-                        eligible = not requested and upstream.status == 200 and media_id and length and length <= int(os.getenv('MUSIC_CACHE_MAX_MB', '512')) * 1024**2
+                        eligible = (requested in (None, 'bytes=0-') and full_response and media_id and length
+                                    and length <= int(os.getenv('MUSIC_CACHE_MAX_MB', '512')) * 1024**2)
                         if eligible:
                             output, temporary = self.cache.temporary(media_id)
                         digest = hashlib.sha256()

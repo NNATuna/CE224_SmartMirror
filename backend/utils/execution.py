@@ -196,7 +196,13 @@ def retryable(error):
     return code not in (400, 401, 403, 404) and not isinstance(error, (WorkTimeout, ServiceBusy))
 
 
-def sdk_http_options(cap=5.):
+def sdk_http_options(cap=5., *, server_timeout=None):
     from google.genai import types
-    return types.HttpOptions(timeout=max(1, int(remaining(cap) * 1000)),
+    timeout_ms = max(1, int(remaining(cap) * 1000))
+    # Gemini requires a server deadline of at least 10 seconds. Keep the
+    # transport timeout within the caller's budget. A stream can have a
+    # longer overall server deadline than the timeout between reads.
+    server_seconds = timeout_ms / 1000 if server_timeout is None else server_timeout
+    return types.HttpOptions(timeout=timeout_ms,
+                             headers={'X-Server-Timeout': str(max(10, math.ceil(server_seconds)))},
                              retry_options=types.HttpRetryOptions(attempts=1))

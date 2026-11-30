@@ -125,7 +125,7 @@ class WebSocketServerMixin:
                         continue
                     act = data.get("action") or data.get("type")
                     request = self._request
-                    photo_message = act in PHOTO_ACTIONS or act in ('UI_APPLIED', 'MEDIA_PLAYBACK')
+                    photo_message = act in PHOTO_ACTIONS or act == 'UI_APPLIED'
                     if not photo_message and data.get("request_id") and (request is None or
                             data["request_id"] != request.request_id):
                         continue
@@ -139,7 +139,7 @@ class WebSocketServerMixin:
 
                     async def dispatch(message, session, photo_message=photo_message):
                         token = current_request.set(None if photo_message else session)
-                        detached = message.get('action') in ('MEDIA_PLAYBACK', 'UI_APPLIED')
+                        detached = message.get('action') == 'UI_APPLIED'
                         photo = getattr(self, '_photo_session', None)
                         timing = current_deadline.set(None if detached else (
                             photo.deadline if photo_message and photo else session.deadline if session else None))
@@ -207,8 +207,6 @@ class WebSocketServerMixin:
             if session and session.owner_id == client_id and self.photo_mode_active:
                 try: await self.cancel_photo_mode(speak=False)
                 except Exception as exc: print(f'[Photo] Disconnect cleanup: {type(exc).__name__}')
-            if hasattr(self, 'handle_media_disconnect'):
-                self.handle_media_disconnect(client_id)
             self._outboxes.pop(websocket, None)
             await outbox.close()
             self._client_ids.pop(websocket, None)
@@ -230,9 +228,7 @@ class WebSocketServerMixin:
             if record and hasattr(self, 'metrics'):
                 self.metrics.mark(record, 'ui_' + data.get('phase', 'feedback') + '_applied')
             return
-        if act == 'MEDIA_PLAYBACK':
-            await self.handle_media_playback(data, client_id)
-        elif act == 'PHOTO_GESTURE_FRAME':
+        if act == 'PHOTO_GESTURE_FRAME':
             await self.handle_photo_gesture(data, client_id)
         elif act in ('PHOTO_PREVIEW_READY', 'PHOTO_CAPTURE_STARTED', 'CLIENT_PHOTO_CAPTURED',
                    'TRIGGER_BACKEND_CAPTURE', 'CANCEL_PHOTO'):
@@ -284,6 +280,8 @@ class WebSocketServerMixin:
         self._sequence = getattr(self, '_sequence', 0) + 1
         payload.setdefault('version', VERSION)
         payload.setdefault('seq', self._sequence)
+        if payload.get("action") == "MEDIA_STATE":
+            request = None
         if request:
             payload.setdefault("request_id", request.request_id)
         is_amp = payload.get("type") == "amplitude"
@@ -293,7 +291,7 @@ class WebSocketServerMixin:
             while len(self._delivery_times) > 256: self._delivery_times.pop(next(iter(self._delivery_times)))
         act = payload.get("action") or payload.get("state")
         if not self.clients:
-            if not is_amp:
+            if not is_amp and act not in ("PLAY_MEDIA", "MEDIA_STATE"):
                 print(f"[⚠️ WebSocket] Chưa có màn hình MagicMirror nào kết nối (ws://0.0.0.0:{self.port}) để nhận '{act}'! (0 client)")
             return
         if not is_amp and act:

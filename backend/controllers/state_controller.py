@@ -24,6 +24,8 @@ class StateControllerMixin:
         self.current_state = int(state)
         if sub_state:
             self.current_sub_state = sub_state
+        if self.current_state == 0:
+            await self.stop_music()
         payload = {"state": self.current_state}
         if text:
             payload["text"] = text
@@ -61,6 +63,7 @@ class StateControllerMixin:
                 self._listen_timeout_task.cancel()
             self._listen_timeout_task = None
 
+        await self.pause_music_for_voice()
         if self.mic and hasattr(self.mic, "start_listening"):
             if preserve_audio and getattr(self.mic, 'is_listening_for_command', False):
                 self.mic.listen_timeout = timeout_sec
@@ -72,8 +75,7 @@ class StateControllerMixin:
         self.current_sub_state = "listening"
         await self.broadcast({
             "action": "LISTEN",
-            "text": prompt,
-            "pause_music": True
+            "text": prompt
         })
         print(f"[-> Assistant] Bắt đầu nghe: '{prompt}' (Tự động trở về sau {timeout_sec:.0f}s nếu không có lệnh)")
 
@@ -137,6 +139,7 @@ class StateControllerMixin:
         request = self._request
         self.current_state = 1
         self.current_sub_state = "speaking"
+        await self.pause_music_for_voice()
         await self.broadcast({"action": "TTS_STARTED", "speech_id": speech_id,
                               "state": 1, "subState": "speaking"})
         self._ensure_current_request()
@@ -178,6 +181,7 @@ class StateControllerMixin:
                               "speech_id": speech_id, "status": status,
                               "request_id": request.request_id if request else None,
                               "state": self.current_state, "subState": self.current_sub_state})
+        await self.resume_music_after_voice()
 
     async def stop_speaking(self):
         """Cancel generation, routing, playback and listening timeout together."""
@@ -189,6 +193,7 @@ class StateControllerMixin:
             if self.photo_mode_active:
                 await self.cancel_photo_mode(speak=False)
             await self.broadcast({"action": "STOP_SPEAKING", "subState": "idle"})
+            await self.resume_music_after_voice()
         finally:
             current_request.reset(token)
 
@@ -202,6 +207,7 @@ class StateControllerMixin:
 
         self.current_state = 1
         self.current_sub_state = "thinking"
+        await self.pause_music_for_voice()
         await self.broadcast({
             "action": "THINK",
             "text": prompt
@@ -220,6 +226,7 @@ class StateControllerMixin:
         await self.broadcast({
             "action": "IDLE"
         })
+        await self.resume_music_after_voice()
         print("[-> Assistant] Trở về trạng thái Idle")
 
     async def ai_speak(self, text: str):

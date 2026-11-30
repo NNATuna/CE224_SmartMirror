@@ -16,6 +16,89 @@ import urllib.request
 from backend.utils.text import _remove_vietnamese_accents
 
 
+_REGIONS_AND_CITIES = {
+    # Vùng miền Việt Nam
+    "mien trung": (16.0544, 108.2022, "Khu vực Miền Trung (Đà Nẵng)"),
+    "trung bo": (16.0544, 108.2022, "Khu vực Miền Trung"),
+    "bac trung bo": (18.6796, 105.6813, "Bắc Trung Bộ (Vinh)"),
+    "nam trung bo": (12.2388, 109.1967, "Nam Trung Bộ (Nha Trang)"),
+    "mien bac": (21.0285, 105.8542, "Khu vực Miền Bắc (Hà Nội)"),
+    "bac bo": (21.0285, 105.8542, "Khu vực Miền Bắc"),
+    "tay bac": (21.3256, 103.0219, "Tây Bắc"),
+    "dong bac": (21.8493, 106.7584, "Đông Bắc"),
+    "mien nam": (10.8231, 106.6297, "Khu vực Miền Nam (TP.HCM)"),
+    "nam bo": (10.8231, 106.6297, "Khu vực Miền Nam"),
+    "tay nguyen": (12.6667, 108.0500, "Khu vực Tây Nguyên (Buôn Ma Thuột)"),
+    "mien tay": (10.0452, 105.7469, "Khu vực Miền Tây (Cần Thơ)"),
+    "tay nam bo": (10.0452, 105.7469, "Khu vực Miền Tây"),
+    # Các tỉnh thành và điểm du lịch nổi tiếng
+    "ha noi": (21.0285, 105.8542, "Hà Nội"),
+    "da nang": (16.0544, 108.2022, "Đà Nẵng"),
+    "hai phong": (20.8449, 106.6881, "Hải Phòng"),
+    "can tho": (10.0452, 105.7469, "Cần Thơ"),
+    "quang ninh": (20.9500, 107.0833, "Quảng Ninh"),
+    "ha long": (20.9500, 107.0833, "Hạ Long"),
+    "da lat": (11.9404, 108.4583, "Đà Lạt"),
+    "hue": (16.4637, 107.5909, "Huế"),
+    "thua thien hue": (16.4637, 107.5909, "Huế"),
+    "nha trang": (12.2388, 109.1967, "Nha Trang"),
+    "vung tau": (10.3460, 107.0843, "Vũng Tàu"),
+    "sapa": (22.3364, 103.8438, "Sa Pa"),
+    "sa pa": (22.3364, 103.8438, "Sa Pa"),
+    "phu quoc": (10.2241, 103.9716, "Phú Quốc"),
+    "thanh hoa": (19.8067, 105.7852, "Thanh Hóa"),
+    "nghe an": (18.6796, 105.6813, "Nghệ An"),
+    "vinh": (18.6796, 105.6813, "Vinh"),
+    "ha tinh": (18.3428, 105.9058, "Hà Tĩnh"),
+    "quang binh": (17.4690, 106.6225, "Quảng Bình"),
+    "dong hoi": (17.4690, 106.6225, "Đồng Hới"),
+    "quang nam": (15.8801, 108.3380, "Quảng Nam"),
+    "hoi an": (15.8801, 108.3380, "Hội An"),
+    "quang ngai": (15.1205, 108.7923, "Quảng Ngãi"),
+    "binh dinh": (13.7820, 109.2197, "Bình Định"),
+    "quy nhon": (13.7820, 109.2197, "Quy Nhơn"),
+    "phu yen": (13.0882, 109.3175, "Phú Yên"),
+    "phan thiet": (10.9333, 108.1000, "Phan Thiết"),
+    "mui ne": (10.9333, 108.1000, "Mũi Né"),
+    "binh duong": (10.9804, 106.6519, "Bình Dương"),
+    "dong nai": (10.9574, 106.8427, "Đồng Nai"),
+    "tay ninh": (11.3100, 106.0983, "Tây Ninh"),
+    "dak lak": (12.6667, 108.0500, "Đắk Lắk"),
+    "buon ma thuot": (12.6667, 108.0500, "Buôn Ma Thuột"),
+    "gia lai": (13.9833, 108.0000, "Gia Lai"),
+    "ninh binh": (20.2506, 105.9745, "Ninh Bình"),
+    "hai duong": (20.9372, 106.3145, "Hải Dương"),
+    "hung yen": (20.6464, 106.0511, "Hưng Yên"),
+    "bac ninh": (21.1861, 106.0763, "Bắc Ninh"),
+    "bac giang": (21.2731, 106.1946, "Bắc Giang"),
+    "thai nguyen": (21.5942, 105.8482, "Thái Nguyên"),
+    "nam dinh": (20.4200, 106.1683, "Nam Định"),
+    "thai binh": (20.4464, 106.3366, "Thái Bình"),
+    "tam dao": (21.4589, 105.6444, "Tam Đảo"),
+    "moc chau": (20.8419, 104.6467, "Mộc Châu"),
+    "mai chau": (20.6589, 105.0833, "Mai Châu"),
+    "ha giang": (22.8233, 104.9839, "Hà Giang"),
+    "cao bang": (22.6667, 106.2500, "Cao Bằng"),
+    "lang son": (21.8536, 106.7617, "Lạng Sơn"),
+    "dien bien": (21.3833, 103.0167, "Điện Biên"),
+    "an giang": (10.3833, 105.4167, "An Giang"),
+    "kien giang": (10.0000, 105.0833, "Kiên Giang"),
+    "rach gia": (10.0000, 105.0833, "Rạch Giá"),
+    "ca mau": (9.1769, 105.1500, "Cà Mau"),
+    "ho chi minh": (10.8231, 106.6297, "TP. Hồ Chí Minh"),
+    "tphcm": (10.8231, 106.6297, "TP. Hồ Chí Minh"),
+    "sai gon": (10.8231, 106.6297, "TP. Hồ Chí Minh")
+}
+
+
+def known_weather_location(name):
+    key = ' '.join(_remove_vietnamese_accents(name).replace('.', '').split())
+    key = key.removeprefix('thanh pho ').removeprefix('tp ')
+    if key == 'hcm':
+        key = 'tphcm'
+    return _REGIONS_AND_CITIES.get(key)
+
+
 class WeatherServiceMixin:
     """Weather location lookup, forecasts and spoken responses."""
 
@@ -29,84 +112,13 @@ class WeatherServiceMixin:
 
     def _resolve_weather_location(self, text: str, query: str = ""):
         """Nhận diện địa điểm/vùng miền từ câu hỏi của người dùng"""
+        explicit = known_weather_location(query)
+        if explicit:
+            return explicit
         combined = f"{query} {text}"
         norm = _remove_vietnamese_accents(combined)
 
-        regions_and_cities = {
-            # Vùng miền Việt Nam
-            "mien trung": (16.0544, 108.2022, "Khu vực Miền Trung (Đà Nẵng)"),
-            "trung bo": (16.0544, 108.2022, "Khu vực Miền Trung"),
-            "bac trung bo": (18.6796, 105.6813, "Bắc Trung Bộ (Vinh)"),
-            "nam trung bo": (12.2388, 109.1967, "Nam Trung Bộ (Nha Trang)"),
-            "mien bac": (21.0285, 105.8542, "Khu vực Miền Bắc (Hà Nội)"),
-            "bac bo": (21.0285, 105.8542, "Khu vực Miền Bắc"),
-            "tay bac": (21.3256, 103.0219, "Tây Bắc"),
-            "dong bac": (21.8493, 106.7584, "Đông Bắc"),
-            "mien nam": (10.8231, 106.6297, "Khu vực Miền Nam (TP.HCM)"),
-            "nam bo": (10.8231, 106.6297, "Khu vực Miền Nam"),
-            "tay nguyen": (12.6667, 108.0500, "Khu vực Tây Nguyên (Buôn Ma Thuột)"),
-            "mien tay": (10.0452, 105.7469, "Khu vực Miền Tây (Cần Thơ)"),
-            "tay nam bo": (10.0452, 105.7469, "Khu vực Miền Tây"),
-            # Các tỉnh thành và điểm du lịch nổi tiếng
-            "ha noi": (21.0285, 105.8542, "Hà Nội"),
-            "da nang": (16.0544, 108.2022, "Đà Nẵng"),
-            "hai phong": (20.8449, 106.6881, "Hải Phòng"),
-            "can tho": (10.0452, 105.7469, "Cần Thơ"),
-            "quang ninh": (20.9500, 107.0833, "Quảng Ninh"),
-            "ha long": (20.9500, 107.0833, "Hạ Long"),
-            "da lat": (11.9404, 108.4583, "Đà Lạt"),
-            "hue": (16.4637, 107.5909, "Huế"),
-            "thua thien hue": (16.4637, 107.5909, "Huế"),
-            "nha trang": (12.2388, 109.1967, "Nha Trang"),
-            "vung tau": (10.3460, 107.0843, "Vũng Tàu"),
-            "sapa": (22.3364, 103.8438, "Sa Pa"),
-            "sa pa": (22.3364, 103.8438, "Sa Pa"),
-            "phu quoc": (10.2241, 103.9716, "Phú Quốc"),
-            "thanh hoa": (19.8067, 105.7852, "Thanh Hóa"),
-            "nghe an": (18.6796, 105.6813, "Nghệ An"),
-            "vinh": (18.6796, 105.6813, "Vinh"),
-            "ha tinh": (18.3428, 105.9058, "Hà Tĩnh"),
-            "quang binh": (17.4690, 106.6225, "Quảng Bình"),
-            "dong hoi": (17.4690, 106.6225, "Đồng Hới"),
-            "quang nam": (15.8801, 108.3380, "Quảng Nam"),
-            "hoi an": (15.8801, 108.3380, "Hội An"),
-            "quang ngai": (15.1205, 108.7923, "Quảng Ngãi"),
-            "binh dinh": (13.7820, 109.2197, "Bình Định"),
-            "quy nhon": (13.7820, 109.2197, "Quy Nhơn"),
-            "phu yen": (13.0882, 109.3175, "Phú Yên"),
-            "phan thiet": (10.9333, 108.1000, "Phan Thiết"),
-            "mui ne": (10.9333, 108.1000, "Mũi Né"),
-            "binh duong": (10.9804, 106.6519, "Bình Dương"),
-            "dong nai": (10.9574, 106.8427, "Đồng Nai"),
-            "tay ninh": (11.3100, 106.0983, "Tây Ninh"),
-            "dak lak": (12.6667, 108.0500, "Đắk Lắk"),
-            "buon ma thuot": (12.6667, 108.0500, "Buôn Ma Thuột"),
-            "gia lai": (13.9833, 108.0000, "Gia Lai"),
-            "ninh binh": (20.2506, 105.9745, "Ninh Bình"),
-            "hai duong": (20.9372, 106.3145, "Hải Dương"),
-            "hung yen": (20.6464, 106.0511, "Hưng Yên"),
-            "bac ninh": (21.1861, 106.0763, "Bắc Ninh"),
-            "bac giang": (21.2731, 106.1946, "Bắc Giang"),
-            "thai nguyen": (21.5942, 105.8482, "Thái Nguyên"),
-            "nam dinh": (20.4200, 106.1683, "Nam Định"),
-            "thai binh": (20.4464, 106.3366, "Thái Bình"),
-            "tam dao": (21.4589, 105.6444, "Tam Đảo"),
-            "moc chau": (20.8419, 104.6467, "Mộc Châu"),
-            "mai chau": (20.6589, 105.0833, "Mai Châu"),
-            "ha giang": (22.8233, 104.9839, "Hà Giang"),
-            "cao bang": (22.6667, 106.2500, "Cao Bằng"),
-            "lang son": (21.8536, 106.7617, "Lạng Sơn"),
-            "dien bien": (21.3833, 103.0167, "Điện Biên"),
-            "an giang": (10.3833, 105.4167, "An Giang"),
-            "kien giang": (10.0000, 105.0833, "Kiên Giang"),
-            "rach gia": (10.0000, 105.0833, "Rạch Giá"),
-            "ca mau": (9.1769, 105.1500, "Cà Mau"),
-            "ho chi minh": (10.8231, 106.6297, "TP. Hồ Chí Minh"),
-            "tphcm": (10.8231, 106.6297, "TP. Hồ Chí Minh"),
-            "sai gon": (10.8231, 106.6297, "TP. Hồ Chí Minh")
-        }
-
-        for k, v in sorted(regions_and_cities.items(), key=lambda item: -len(item[0])):
+        for k, v in sorted(_REGIONS_AND_CITIES.items(), key=lambda item: -len(item[0])):
             if k in norm:
                 return v
 

@@ -9,7 +9,7 @@ import threading
 import time
 from datetime import timedelta
 
-from backend.config import ROOT
+from backend.paths import DATA_DIR
 from backend.services.calendar_service import CalendarService
 from backend.utils.dates import local_now, mirror_timezone
 from backend.utils.execution import check_budget
@@ -19,7 +19,7 @@ MAX_BUNDLE_BYTES = 2 * 1024 * 1024
 
 class DashboardCalendar(CalendarService):
     def __init__(self, path=None):
-        self.path = Path(path or ROOT / 'data/calendar/dashboard-v1.json')
+        self.path = Path(path or DATA_DIR / 'calendar/dashboard-v1.json')
         self._lock = threading.RLock()
         self.tz = mirror_timezone()
         self.bundle = None

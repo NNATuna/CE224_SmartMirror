@@ -21,12 +21,10 @@ cd "$PROJECT_DIR"
 
 if [ -f ".MMenv/bin/activate" ]; then
     source .MMenv/bin/activate
-elif [ -f "$PROJECT_DIR/.MMenv/bin/activate" ]; then
-    source "$PROJECT_DIR/.MMenv/bin/activate"
 else
     echo "[!] Không tìm thấy môi trường ảo .MMenv, sử dụng python3 mặc định của hệ thống..."
 fi
 
 export PYTHONUNBUFFERED=1
 
-exec python3 backend/app_main.py "$@"
+exec python3 -m backend "$@"

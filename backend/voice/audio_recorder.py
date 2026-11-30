@@ -8,6 +8,7 @@ from collections import deque
 from datetime import datetime
 import os
 import shutil
+import subprocess
 import sys
 import threading
 import queue
@@ -31,6 +32,7 @@ except ImportError:
     sd = None
     HAS_SOUNDDEVICE = False
 
+from backend.voice.pulse_capture import PulseInputStream, input_sources
 from backend.voice.stt_service import get_stt_engine, HybridSTT
 from backend.voice.local_stt import get_local_stt
 from backend.voice.wakeword import get_wakeword_detector, WakeWordDetector
@@ -91,18 +93,8 @@ class AudioRecorder:
             except Exception:
                 self.device_index = None
 
-        # Tự động ghim vào Micro USB phần cứng thật để tránh bị Loa Bluetooth cướp quyền Default Input
-        if self.device_index is None and HAS_SOUNDDEVICE:
-            try:
-                devices = sd.query_devices()
-                for idx, dev in enumerate(devices):
-                    if dev.get("max_input_channels", 0) > 0:
-                        name_lower = dev.get("name", "").lower()
-                        if any(k in name_lower for k in ["usb", "composite", "webcam", "camera"]):
-                            self.device_index = idx
-                            break
-            except Exception:
-                pass
+        self.preferred_source = os.getenv("MIC_PREFERRED_SOURCE", "").strip()
+        self._source_lock = threading.RLock()
 
         self.sample_rate = sample_rate
         self.block_size = block_size
@@ -127,7 +119,7 @@ class AudioRecorder:
         self.wakeword_detector = get_wakeword_detector() if self.enable_wakeword else None
 
         self.is_running = False
-        self.stream: Optional[sd.InputStream] = None
+        self.stream = None
         self._last_emit_time = 0.0
         self._last_callback_time = time.time()
         self._lock = threading.RLock()
@@ -173,53 +165,149 @@ class AudioRecorder:
         except Exception:
             self._has_filter = False
 
-    def start(self) -> bool:
-        """Bắt đầu thu âm và gửi biên độ sóng âm"""
-        if not HAS_SOUNDDEVICE:
-            print("[❌ AudioRecorder] Chưa cài đặt sounddevice. Chạy: pip install sounddevice")
-            return False
-
-        if self.is_running:
-            return True
-
+    def _select_portaudio_device(self):
+        if self.device_index is not None:
+            return self.device_index
         try:
-            self.stream = sd.InputStream(
-                samplerate=self.sample_rate,
-                blocksize=self.block_size,
-                device=self.device_index,
-                channels=1,
-                dtype="float32",
-                callback=self._audio_callback
-            )
+            for idx, dev in enumerate(sd.query_devices()):
+                if dev.get("max_input_channels", 0) > 0 and any(
+                    key in dev.get("name", "").lower() for key in ("usb", "composite", "webcam", "camera")
+                ):
+                    return idx
+        except sd.PortAudioError:
+            pass
+        return None
+
+    def _open_pulse_source(self, source):
+        stream = PulseInputStream(source, self.sample_rate, self.block_size, self._audio_callback)
+        try:
+            stream.start()
+        except OSError as exc:
+            stream.close()
+            print(f"[Micro] {source.description}: {exc}")
+            return None
+        return stream
+
+    def start(self) -> bool:
+        """Bắt đầu thu âm và gửi biên độ sóng âm."""
+        with self._source_lock:
+            if self.is_running:
+                return True
             self.is_running = True
             self._generation += 1
-            self._audio_worker = threading.Thread(target=self._process_audio_queue, args=(self._generation,), daemon=True)
-            self._audio_worker.start()
-            self.stream.start()
-            print(f"[🎤 AudioRecorder] Micro đã mở (SampleRate: {self.sample_rate}Hz, Device: {self.device_index or 'Default'})")
-            return True
-        except Exception as e:
-            print(f"[⚠️ AudioRecorder] Chưa mở được Microphone ({e}). Khi cắm Micro vào Pi/máy tính, hệ thống sẽ tự động hoạt động.")
-            self.stop()
-            return False
+            self._last_callback_time = time.time()
+            try:
+                sources = input_sources(self.preferred_source) if self.preferred_source and self.device_index is None else None
+                if sources is not None:
+                    for source in sources:
+                        candidate = self._open_pulse_source(source)
+                        if candidate:
+                            self.stream = candidate
+                            candidate.activate()
+                            print(f"[Micro] Đang dùng {source.description} ({source.name}), PCM {self.sample_rate} Hz")
+                            break
+                    if self.stream is None:
+                        raise OSError("Không có nguồn mic phù hợp trong PipeWire/PulseAudio")
+                else:
+                    if not HAS_SOUNDDEVICE:
+                        raise OSError("Chưa cài sounddevice")
+                    device = self._select_portaudio_device()
+                    if self.preferred_source and device is None:
+                        raise OSError("PipeWire/PulseAudio chưa sẵn sàng và không tìm được mic USB dự phòng")
+                    self.stream = sd.InputStream(samplerate=self.sample_rate, blocksize=self.block_size,
+                                                 device=device, channels=1, dtype="float32",
+                                                 callback=self._audio_callback)
+                    self.stream.start()
+                    print(f"[🎤 AudioRecorder] Micro đã mở ({self.sample_rate} Hz, thiết bị {device if device is not None else 'Default'})")
+
+                self._start_audio_worker()
+                return True
+            except Exception as exc:
+                print(f"[⚠️ AudioRecorder] Chưa mở được micro: {exc}")
+                self.stop()
+                return False
+
+    def refresh_source(self, is_idle):
+        """Promote a preferred mic after confirming PCM and preserving the fallback."""
+        def can_switch():
+            return is_idle() and not (
+                self.is_speaking or self.is_muted_for_tts or self.is_continuous_listening
+                or self._is_transcribing or (self.enable_wakeword and self.is_listening_for_command)
+            )
+
+        with self._source_lock:
+            if not (self.is_running and self.preferred_source and self.device_index is None):
+                return
+            current = self.stream.source if isinstance(self.stream, PulseInputStream) else None
+            sources = input_sources(self.preferred_source)
+            if sources is None:
+                return
+            if current and not any(source.name == current.name for source in sources):
+                # PipeWire can move a capture stream after unplug. Drop it and select again.
+                self.stop()
+                return
+            if (current and current.preferred) or not can_switch():
+                return
+            for source in sources:
+                if not source.preferred:
+                    break
+                candidate = self._open_pulse_source(source)
+                if not candidate:
+                    continue
+                if not can_switch():
+                    candidate.close()
+                    return
+                previous = self.stream
+                try:
+                    previous.close()
+                except (OSError, subprocess.SubprocessError) as exc:
+                    candidate.close()
+                    print(f"[Micro] Chưa chuyển được nguồn thu: {exc}")
+                    return
+                self._generation += 1
+                self._join_audio_worker()
+                self._clear_audio_queue()
+                self.flush_speech_buffer()
+                if self.wakeword_detector:
+                    self.wakeword_detector.reset()
+                self.stream = candidate
+                self._last_callback_time = time.time()
+                self._start_audio_worker()
+                candidate.activate()
+                print(f"[Micro] Đã chuyển sang mic ưu tiên {source.description} ({source.name})")
+                return
+
+    def _start_audio_worker(self):
+        self._audio_worker = threading.Thread(
+            target=self._process_audio_queue, args=(self._generation,), daemon=True)
+        self._audio_worker.start()
+
+    def _join_audio_worker(self):
+        worker, self._audio_worker = self._audio_worker, None
+        if worker and worker is not threading.current_thread():
+            worker.join(timeout=1)
+
+    def _clear_audio_queue(self):
+        while not self._audio_queue.empty():
+            try:
+                self._audio_queue.get_nowait()
+            except queue.Empty:
+                break
 
     def stop(self):
-        """Dừng luồng thu âm"""
-        self.is_running = False
-        self._generation += 1
-        if self.stream is not None:
-            try:
-                self.stream.stop()
-                self.stream.close()
-            except Exception:
-                pass
-            self.stream = None
-        worker = self._audio_worker
-        if worker and worker is not threading.current_thread(): worker.join(timeout=1)
-        while not self._audio_queue.empty():
-            try: self._audio_queue.get_nowait()
-            except queue.Empty: break
-        print("[🎤 AudioRecorder] Đã dừng thu âm micro.")
+        """Dừng luồng thu âm."""
+        with self._source_lock:
+            self.is_running = False
+            self._generation += 1
+            if self.stream is not None:
+                stream, self.stream = self.stream, None
+                try:
+                    stream.close()
+                except Exception as exc:
+                    print(f"[Micro] Lỗi khi đóng nguồn thu: {exc}")
+            self._join_audio_worker()
+            self._clear_audio_queue()
+            print("[🎤 AudioRecorder] Đã dừng thu âm micro.")
 
     def flush_speech_buffer(self, ignore_duration: float = 0.0):
         """Xóa sạch bộ đệm âm thanh VAD để bỏ qua âm thanh từ khóa đánh thức 'Hey Mirror'"""

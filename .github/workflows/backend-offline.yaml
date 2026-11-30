@@ -14,8 +14,8 @@ jobs:
         with:
           node-version: '22'
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: python -m pip install -r requirements-core.txt
+      - run: python -m pip install -r backend/requirements/requirements-core.txt
       - run: python -m pip check
-      - run: python -B -m unittest discover -s test/backend -v
+      - run: python -B -m unittest discover -s verification/backend -v
       - run: |
-          for suite in test/frontend/*.cjs; do node "$suite" || exit 1; done
+          for suite in verification/frontend/*.cjs; do node "$suite" || exit 1; done

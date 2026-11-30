@@ -4,7 +4,8 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from backend.config import ROOT, Settings
+from backend.config import Settings
+from backend.paths import MODELS_DIR, model_path
 from backend.utils.dates import mirror_timezone
 
 def inspect():
@@ -15,9 +16,8 @@ def inspect():
         try: return importlib.util.find_spec(name) is not None
         except (ImportError, ValueError): return False
     import os
-    models = ROOT / 'models'
-    stt_models = Path(os.getenv('STT_MODEL_DIR', str(models/'stt')))
-    wake_model = Path(os.getenv('WAKEWORD_MODEL_PATH', str(models/'wakeword'/'hey_mirror.onnx')))
+    stt_models = model_path(os.getenv('STT_MODEL_DIR') or MODELS_DIR / 'stt')
+    wake_model = model_path(os.getenv('WAKEWORD_MODEL_PATH') or MODELS_DIR / 'wakeword' / 'hey_mirror.onnx')
     from backend.services.palm_detector import GestureSettings
     try:
         gesture = GestureSettings.from_env()
@@ -32,7 +32,7 @@ def inspect():
               'core_importable': {name: available(name) for name in core},
               'optional_importable': {name: available(name) for name in hardware},
               'photo_gesture': gesture_status,
-              'tools': {name: bool(shutil.which(name)) for name in ('ffmpeg', 'ffprobe', 'mpv', 'mpg123', 'wpctl', 'pactl', 'xset')},
+              'tools': {name: bool(shutil.which(name)) for name in ('ffmpeg', 'ffprobe', 'mpv', 'mpg123', 'wpctl', 'pactl', 'parec', 'xset')},
               'models': {'wakeword': wake_model.is_file(),
                          'stt_tokens': (stt_models/'tokens.txt').is_file(),
                          **{f'stt_{part}': bool(list(stt_models.glob(part+'*.onnx'))) for part in ('encoder', 'decoder', 'joiner')}}}

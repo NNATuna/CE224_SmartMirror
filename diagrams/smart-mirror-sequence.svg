@@ -1,0 +1,543 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 3630" width="1920" height="3630" role="img" aria-labelledby="title desc" xml:lang="vi">
+<title id="title">Smart Mirror — Sơ đồ tuần tự</title>
+<desc id="desc">Bốn phân đoạn tuần tự từ kích hoạt và hiểu lệnh, thực thi và phản hồi, phiên chụp ảnh và đồng bộ lịch nền. Thời gian của mỗi phân đoạn đi từ trên xuống dưới. Các nhánh thay thế được ghi bằng nhãn ALT.</desc>
+<rect x="0" y="0" width="1920" height="3630" rx="0" fill="#F3F7FA" stroke="none" stroke-width="1"/>
+<rect x="0" y="0" width="1920" height="12" rx="0" fill="#006E68" stroke="none" stroke-width="1"/>
+<text x="52" y="52" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="20" font-weight="700" text-anchor="start">SMART MIRROR  /  SEQUENCE DIAGRAM</text>
+<text x="50" y="106" fill="#102334" font-family="Arial, Liberation Sans, sans-serif" font-size="54" font-weight="700" text-anchor="start">Sơ đồ tuần tự</text>
+<text x="53" y="143" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="23" font-weight="400" text-anchor="start">A → B theo yêu cầu  •  B → C khi chụp ảnh  •  D chạy nền khi bật kết nối Dashboard PC</text>
+<rect x="52" y="171" width="1816" height="685" rx="16" fill="#FFFFFF" stroke="#C9D7E3" stroke-width="1.2"/>
+<rect x="72" y="190" width="38" height="35" rx="8" fill="#006E68" stroke="none" stroke-width="1"/>
+<text x="91" y="214" fill="#FFFFFF" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="700" text-anchor="middle">A</text>
+<text x="124" y="215" fill="#102334" font-family="Arial, Liberation Sans, sans-serif" font-size="29" font-weight="700" text-anchor="start">Đánh thức, nhận giọng nói và hiểu lệnh</text>
+<text x="1843" y="213" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="end">Luồng chính • thời gian đi xuống</text>
+<rect x="74" y="234" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="185" y="254" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Người dùng</text>
+<text x="185" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Trước gương</text>
+<rect x="332" y="234" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="443" y="254" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Mic / Voice</text>
+<text x="443" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">openWakeWord, RMS, STT</text>
+<rect x="590" y="234" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="701" y="254" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Điều phối Python</text>
+<text x="701" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">State + RequestSession</text>
+<rect x="848" y="234" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="959" y="254" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">NLU lai</text>
+<text x="959" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Luật và kiểm tra intent</text>
+<rect x="1106" y="234" width="222" height="50" rx="8" fill="#F1EBFC" stroke="none" stroke-width="1"/>
+<text x="1217" y="254" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">API giọng nói / AI</text>
+<text x="1217" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Theo cấu hình</text>
+<rect x="1364" y="234" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1475" y="254" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">MagicMirror UI</text>
+<text x="1475" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Qua WebSocket v1</text>
+<rect x="1622" y="234" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1733" y="254" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Hệ điều hành</text>
+<text x="1733" y="274" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Điều khiển màn hình</text>
+<polyline points="185,285 185,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="443,285 443,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="701,285 701,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="959,285 959,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1217,285 1217,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,285 1475,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,285 1733,812" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,315 701,315" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="701,315 709,319 709,311" fill="#173D63"/>
+<rect x="926.1" y="292" width="323.9" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="308" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Kết nối WebSocket, AUTH nếu yêu cầu</text>
+<polyline points="701,347 1475,347" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="1475,347 1467,343 1467,351" fill="#173D63"/>
+<rect x="926.9" y="324" width="322.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="340" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Snapshot trạng thái hiện tại của gương</text>
+<polyline points="185,379 443,379" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="443,379 435,375 435,383" fill="#173D63"/>
+<rect x="261.0" y="356" width="106.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="314.0" y="372" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">“Hey Mirror”</text>
+<polyline points="443,411 701,411" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="701,411 693,407 693,415" fill="#006E68"/>
+<rect x="485.9" y="388" width="172.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="572.0" y="404" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Phát hiện wakeword</text>
+<polyline points="701,443 1475,443" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,443 1467,439 1467,447" fill="#173D63"/>
+<rect x="901.1" y="420" width="373.8" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="436" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">WAKEWORD_TRIGGERED • tạm dừng nhạc</text>
+<polyline points="701,475 1733,475" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1733,475 1725,471 1725,479" fill="#173D63"/>
+<rect x="954.8" y="452" width="524.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1217.0" y="468" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nếu đang ngủ: chuyển State 1 và yêu cầu bật màn hình (DPMS)</text>
+<polyline points="701,507 1475,507" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,507 1467,503 1467,511" fill="#173D63"/>
+<rect x="823.6" y="484" width="528.9" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="500" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">LISTEN • báo đang nghe, phát chuông nếu bật; biên độ gửi riêng</text>
+<polyline points="185,539 443,539" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="443,539 435,535 435,543" fill="#173D63"/>
+<rect x="259.0" y="516" width="110.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="314.0" y="532" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nói câu lệnh</text>
+<polyline points="443,571 1217,571" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1217,571 1209,567 1209,575" fill="#6242A6"/>
+<rect x="642.7" y="548" width="374.6" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="830.0" y="564" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">VAD RMS chốt câu; STT online theo cấu hình</text>
+<polyline points="1217,603 443,603" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="443,603 451,607 451,599" fill="#6242A6"/>
+<rect x="713.0" y="580" width="234.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="830.0" y="596" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Bản chép lời nếu có kết quả</text>
+<polyline points="443,635 701,635" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="701,635 693,631 693,639" fill="#006E68"/>
+<rect x="493.9" y="612" width="156.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="572.0" y="628" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Văn bản sau STT¹</text>
+<polyline points="701,667 1475,667" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,667 1467,663 1467,671" fill="#173D63"/>
+<rect x="914.8" y="644" width="346.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="660" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">THINK • đang xử lý yêu cầu thông thường</text>
+<polyline points="701,699 959,699" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="959,699 951,695 951,703" fill="#006E68"/>
+<rect x="745.4" y="676" width="169.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="830.0" y="692" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Kiểm tra luật cục bộ</text>
+<polyline points="959,731 1217,731" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1217,731 1209,727 1209,735" fill="#6242A6"/>
+<rect x="997.4" y="708" width="181.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="724" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Thử Groq rồi Gemini²</text>
+<polyline points="1217,763 959,763" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="959,763 967,767 967,759" fill="#6242A6"/>
+<rect x="1022.9" y="740" width="130.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1088.0" y="756" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Intent ứng viên</text>
+<polyline points="959,795 701,795" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="701,795 709,799 709,791" fill="#006E68"/>
+<rect x="728.5" y="772" width="203.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="830.0" y="788" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Intent hợp lệ / dự phòng</text>
+<rect x="72" y="816" width="1776" height="31" rx="6" fill="#F8FAFD" stroke="#C9D7E3" stroke-width="1"/>
+<text x="84" y="837" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">¹ STT auto thử Groq nếu có khóa, rồi Google; dự phòng Zipformer khi sẵn sàng.   ² Nếu chưa khớp luật. Gõ lệnh ở terminal đi thẳng vào điều phối.</text>
+<text x="80" y="878" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="start">Wakeword mới hoặc thao tác dừng trên UI hủy yêu cầu/TTS cũ. Hết thời gian nghe thì về Sẵn sàng. Lỗi xử lý trả REQUEST_FAILED.</text>
+<rect x="52" y="900" width="1816" height="1160" rx="16" fill="#FFFFFF" stroke="#C9D7E3" stroke-width="1.2"/>
+<rect x="72" y="919" width="38" height="35" rx="8" fill="#006E68" stroke="none" stroke-width="1"/>
+<text x="91" y="943" fill="#FFFFFF" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="700" text-anchor="middle">B</text>
+<text x="124" y="944" fill="#102334" font-family="Arial, Liberation Sans, sans-serif" font-size="29" font-weight="700" text-anchor="start">Thực thi ý định và trả kết quả</text>
+<text x="1843" y="942" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="end">Chọn nhánh theo intent hoặc ngữ cảnh</text>
+<rect x="75" y="963" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="186" y="983" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Điều phối Python</text>
+<text x="186" y="1003" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">ActionDispatcher</text>
+<rect x="385" y="963" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="496" y="983" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Dịch vụ nghiệp vụ</text>
+<text x="496" y="1003" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Thông tin, media, ảnh, IoT</text>
+<rect x="695" y="963" width="222" height="50" rx="8" fill="#F1EBFC" stroke="none" stroke-width="1"/>
+<text x="806" y="983" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Dữ liệu / API</text>
+<text x="806" y="1003" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Kho cục bộ và dịch vụ ngoài</text>
+<rect x="1005" y="963" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1116" y="983" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">MagicMirror UI</text>
+<text x="1116" y="1003" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Widget, popup, nút điều khiển</text>
+<rect x="1315" y="963" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1426" y="983" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">TTS Python</text>
+<text x="1426" y="1003" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Cache hoặc gTTS</text>
+<rect x="1625" y="963" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1736" y="983" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Loa / hệ điều hành</text>
+<text x="1736" y="1003" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Phát âm và điều khiển</text>
+<polyline points="186,1014 186,1021" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1049 186,1153" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1181 186,1288" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1316 186,1485" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1513 186,1650" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1678 186,1783" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1811 186,1820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="186,1848 186,2045" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1014 496,1021" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1049 496,1153" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1181 496,1288" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1316 496,1485" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1513 496,1650" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1678 496,1783" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1811 496,1820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="496,1848 496,2045" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1014 806,1021" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1049 806,1153" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1181 806,1288" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1316 806,1485" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1513 806,1650" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1678 806,1783" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1811 806,1820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="806,1848 806,2045" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1014 1116,1021" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1049 1116,1153" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1181 1116,1288" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1316 1116,1485" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1513 1116,1650" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1678 1116,1783" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1811 1116,1820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1116,1848 1116,2045" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1014 1426,1021" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1049 1426,1153" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1181 1426,1288" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1316 1426,1485" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1513 1426,1650" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1678 1426,1783" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1811 1426,1820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1426,1848 1426,2045" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1014 1736,1021" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1049 1736,1153" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1181 1736,1288" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1316 1736,1485" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1513 1736,1650" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1678 1736,1783" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1811 1736,1820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1736,1848 1736,2045" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<rect x="72" y="1021" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1041" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Trả lời / kể chuyện</text>
+<text x="304.40625" y="1041" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Giờ, ngày và đếm ngày lễ dùng dữ liệu tại chỗ. Hội thoại dùng câu trả lời từ router; kể chuyện có nhánh stream riêng.</text>
+<polyline points="186,1076 496,1076" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="496,1076 488,1072 488,1080" fill="#173D63"/>
+<rect x="207.0" y="1053" width="268.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="341.0" y="1069" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Tính giờ/ngày hoặc đếm ngày lễ</text>
+<polyline points="186,1107 806,1107" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="806,1107 798,1103 798,1111" fill="#6242A6"/>
+<rect x="324.9" y="1084" width="342.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="496.0" y="1100" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Kể chuyện khi có Gemini: yêu cầu stream</text>
+<polyline points="806,1139 186,1139" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="186,1139 194,1143 194,1135" fill="#6242A6"/>
+<rect x="292.4" y="1116" width="407.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="496.0" y="1132" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nhận các đoạn truyện để đưa từng câu sang TTS</text>
+<rect x="72" y="1153" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1173" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Thời tiết / lịch</text>
+<text x="266.5625" y="1173" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Hỏi lịch đọc bản sao nếu có; có thể dùng nguồn iCal cấu hình trên gương. Lệnh làm mới lịch gọi luồng D.</text>
+<polyline points="186,1208 496,1208" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="496,1208 488,1204 488,1212" fill="#173D63"/>
+<rect x="230.9" y="1185" width="220.3" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="341.0" y="1201" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Truy vấn thời tiết hoặc lịch</text>
+<polyline points="496,1240 806,1240" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="806,1240 798,1236 798,1244" fill="#6242A6"/>
+<rect x="534.4" y="1217" width="233.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1233" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Open-Meteo / bản lịch / iCal</text>
+<polyline points="496,1272 1116,1272" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1116,1272 1108,1268 1108,1276" fill="#173D63"/>
+<rect x="516.5" y="1249" width="579.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806.0" y="1265" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">SHOW_WEATHER hoặc GET_CALENDAR • dữ liệu và nội dung trả lời</text>
+<rect x="72" y="1288" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1308" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Tìm ảnh / nhận diện camera</text>
+<text x="379.203125" y="1308" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Tìm ảnh dùng Wikipedia/Bing. Vision ưu tiên webcam của UI và dự phòng camera OpenCV.</text>
+<polyline points="186,1342 496,1342" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="496,1342 488,1338 488,1346" fill="#173D63"/>
+<rect x="207.4" y="1319" width="267.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="341.0" y="1335" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">SEARCH • ảnh web hoặc Vision</text>
+<polyline points="496,1374 1116,1374" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1116,1374 1108,1370 1108,1378" fill="#173D63"/>
+<rect x="621.0" y="1351" width="370.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806.0" y="1367" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nhánh Vision: yêu cầu UI lấy một khung hình</text>
+<polyline points="1116,1406 496,1406" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="496,1406 504,1410 504,1402" fill="#173D63"/>
+<rect x="594.4" y="1383" width="423.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806.0" y="1399" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">CLIENT_VISION_FRAME • frame cho nhánh Vision</text>
+<polyline points="496,1438 806,1438" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="806,1438 798,1434 798,1442" fill="#6242A6"/>
+<rect x="518.6" y="1415" width="264.9" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1431" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Tìm ảnh hoặc gọi Gemini Vision</text>
+<polyline points="496,1470 1116,1470" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1116,1470 1108,1466 1108,1474" fill="#173D63"/>
+<rect x="526.6" y="1447" width="558.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806.0" y="1463" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">SEARCH trả thẻ ảnh web hoặc VISION_RESULT trả nhãn nhận diện</text>
+<rect x="72" y="1485" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1505" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Phát / dừng nhạc</text>
+<text x="294.21875" y="1505" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Backend chọn nguồn cục bộ, cache hoặc trực tuyến, rồi điều khiển mpv trên Pi.</text>
+<polyline points="496,1540 806,1540" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="806,1540 798,1536 798,1544" fill="#6242A6"/>
+<rect x="520.9" y="1517" width="260.3" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1533" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Chọn nguồn nhạc theo yêu cầu</text>
+<polyline points="496,1572 1736,1572" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1736,1572 1728,1568 1728,1576" fill="#173D63"/>
+<rect x="816" y="1549" width="600" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1116" y="1565" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">mpv • đọc tệp hoặc proxy HTTP, phát qua loa của Pi</text>
+<polyline points="1736,1604 496,1604" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="496,1604 504,1608 504,1600" fill="#173D63"/>
+<rect x="916" y="1581" width="400" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1116" y="1597" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">mpv IPC • sự kiện phát / dừng / lỗi</text>
+<polyline points="496,1636 1116,1636" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="1116,1636 1108,1632 1108,1640" fill="#006E68"/>
+<rect x="556" y="1613" width="500" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806" y="1629" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">MEDIA_STATE • cập nhật widget theo playback_id</text>
+<rect x="72" y="1650" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1670" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Thiết bị / hệ thống</text>
+<text x="301.703125" y="1670" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Smart Home mặc định mô phỏng. State 0 ẩn widget và dừng nhạc; State 1 bật lại giao diện.</text>
+<polyline points="496,1705 806,1705" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="806,1705 798,1701 798,1709" fill="#6242A6"/>
+<rect x="510.3" y="1682" width="281.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1698" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nếu bật IoT HTTP: POST rồi GET</text>
+<polyline points="186,1737 1736,1737" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1736,1737 1728,1733 1728,1741" fill="#173D63"/>
+<rect x="670.2" y="1714" width="581.6" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="961.0" y="1730" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">SYSTEM • State 0/1 điều khiển DPMS hoặc đổi âm lượng hệ điều hành</text>
+<polyline points="186,1769 1116,1769" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1116,1769 1108,1765 1108,1773" fill="#173D63"/>
+<rect x="387.2" y="1746" width="527.6" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1762" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">State / VOLUME_RESULT / SMART_HOME • cập nhật giao diện</text>
+<rect x="72" y="1783" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1803" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">REF  ·  Chụp ảnh</text>
+<text x="235.953125" y="1803" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">TAKE_PHOTO mở phiên xem trước và đi vào C. CANCEL_PHOTO kết thúc phiên đang mở.</text>
+<rect x="72" y="1820" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="1840" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">OPT  ·  Phản hồi chung</text>
+<text x="286.015625" y="1840" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Tùy action, giao diện nhận dữ liệu và/hoặc trợ lý đọc; các sự kiện TTS đi theo speech_id.</text>
+<polyline points="186,1875 1116,1875" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1116,1875 1108,1871 1108,1879" fill="#173D63"/>
+<rect x="418.2" y="1852" width="465.6" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1868" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Kết quả / TTS_STARTED • hiển thị nội dung và trạng thái</text>
+<polyline points="1116,1907 186,1907" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="186,1907 194,1911 194,1903" fill="#006E68"/>
+<rect x="394.7" y="1884" width="512.6" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="1900" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">UI_APPLIED • xác nhận giao diện đã áp dụng sự kiện phù hợp</text>
+<polyline points="186,1939 1426,1939" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1426,1939 1418,1935 1418,1943" fill="#006E68"/>
+<rect x="620.3" y="1916" width="371.3" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806.0" y="1932" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Đọc phản hồi bằng MP3 từ cache hoặc gTTS</text>
+<polyline points="1426,1971 1736,1971" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1736,1971 1728,1967 1728,1975" fill="#006E68"/>
+<rect x="1478.5" y="1948" width="205.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1581.0" y="1964" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Phát lời thoại qua player</text>
+<polyline points="1426,2003 186,2003" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="186,2003 194,2007 194,1999" fill="#006E68"/>
+<rect x="659.6" y="1980" width="292.9" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="806.0" y="1996" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Callback kết thúc hoặc lỗi phát TTS</text>
+<polyline points="186,2035 1116,2035" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1116,2035 1108,2031 1108,2039" fill="#173D63"/>
+<rect x="431.5" y="2012" width="438.9" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="651.0" y="2028" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">TTS_FINISHED / TTS_ERROR • trả về trạng thái chờ</text>
+<rect x="52" y="2082" width="1816" height="954" rx="16" fill="#FFFFFF" stroke="#C9D7E3" stroke-width="1.2"/>
+<rect x="72" y="2101" width="38" height="35" rx="8" fill="#006E68" stroke="none" stroke-width="1"/>
+<text x="91" y="2125" fill="#FFFFFF" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="700" text-anchor="middle">C</text>
+<text x="124" y="2126" fill="#102334" font-family="Arial, Liberation Sans, sans-serif" font-size="29" font-weight="700" text-anchor="start">Chụp ảnh, nhận cử chỉ và chia sẻ QR</text>
+<text x="1843" y="2124" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="end">Phiên ảnh có photo_session_id và client sở hữu</text>
+<rect x="74" y="2145" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="185" y="2165" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Người dùng</text>
+<text x="185" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Giọng nói hoặc bàn tay</text>
+<rect x="317" y="2145" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="428" y="2165" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Webcam</text>
+<text x="428" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Luồng video</text>
+<rect x="574" y="2145" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="685" y="2165" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">MagicMirror UI</text>
+<text x="685" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Preview và chụp frame</text>
+<rect x="867" y="2145" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="978" y="2165" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Python / PhotoSession</text>
+<text x="978" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Điều phối phiên, lưu ảnh</text>
+<rect x="1123" y="2145" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="1234" y="2165" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Dữ liệu tại chỗ</text>
+<text x="1234" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Kho ảnh và model ONNX</text>
+<rect x="1364" y="2145" width="222" height="50" rx="8" fill="#F1EBFC" stroke="none" stroke-width="1"/>
+<text x="1475" y="2165" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Cloudflare R2</text>
+<text x="1475" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Bucket riêng tư, tùy chọn</text>
+<rect x="1622" y="2145" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1733" y="2165" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Điện thoại</text>
+<text x="1733" y="2185" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Quét QR để tải</text>
+<polyline points="185,2196 185,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="185,2387 185,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="185,2530 185,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="185,2715 185,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="185,2848 185,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="428,2196 428,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="428,2387 428,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="428,2530 428,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="428,2715 428,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="428,2848 428,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="685,2196 685,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="685,2387 685,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="685,2530 685,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="685,2715 685,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="685,2848 685,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="978,2196 978,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="978,2387 978,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="978,2530 978,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="978,2715 978,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="978,2848 978,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1234,2196 1234,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1234,2387 1234,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1234,2530 1234,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1234,2715 1234,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1234,2848 1234,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,2196 1475,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,2387 1475,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,2530 1475,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,2715 1475,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,2848 1475,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,2196 1733,2359" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,2387 1733,2502" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,2530 1733,2687" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,2715 1733,2820" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,2848 1733,2995" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="978,2226 685,2226" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="685,2226 693,2230 693,2222" fill="#173D63"/>
+<rect x="717.7" y="2203" width="227.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2219" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">OPEN_PHOTO_PREVIEW</text>
+<polyline points="685,2258 428,2258" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="428,2258 436,2262 436,2254" fill="#173D63"/>
+<rect x="469.6" y="2235" width="173.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="556.5" y="2251" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Mở luồng xem trước</text>
+<polyline points="428,2290 685,2290" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="685,2290 677,2286 677,2294" fill="#173D63"/>
+<rect x="481.6" y="2267" width="149.8" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="556.5" y="2283" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Video từ webcam</text>
+<polyline points="685,2322 978,2322" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="978,2322 970,2318 970,2326" fill="#173D63"/>
+<rect x="712.2" y="2299" width="238.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2315" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">PHOTO_PREVIEW_READY</text>
+<polyline points="185,2354 978,2354" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="978,2354 970,2350 970,2358" fill="#006E68"/>
+<rect x="357.3" y="2331" width="448.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="581.5" y="2347" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Tùy chọn: nói “chụp ảnh” hoặc “hủy” trong lúc tạo dáng</text>
+<rect x="72" y="2359" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="2379" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">LOOP  ·  Khi cử chỉ được bật</text>
+<text x="333.734375" y="2379" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Giữ bàn tay xòe 3 giây mặc định ở giữa để chụp hoặc ở rìa để hủy. UI gửi frame từ luồng xem trước.</text>
+<polyline points="685,2414 978,2414" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="978,2414 970,2410 970,2418" fill="#173D63"/>
+<rect x="709.6" y="2391" width="243.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2407" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">PHOTO_GESTURE_FRAME</text>
+<polyline points="978,2446 1234,2446" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1234,2446 1226,2442 1226,2450" fill="#006E68"/>
+<rect x="1008.4" y="2423" width="195.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1106.0" y="2439" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nạp MediaPipe khi cần</text>
+<polyline points="978,2487 685,2487" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="685,2487 693,2491 693,2483" fill="#006E68"/>
+<rect x="706.3" y="2464" width="250.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2480" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">PHOTO_GESTURE_RESULT</text>
+<rect x="72" y="2502" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="2522" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">OPT  ·  Xác nhận chụp</text>
+<text x="279.421875" y="2522" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Giọng nói đếm 3 giây, cử chỉ mặc định 5 giây. Hủy hoặc hết hạn thì đóng phiên. Backend thử OpenCV nếu UI không lấy được ảnh.</text>
+<polyline points="978,2557 685,2557" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="685,2557 693,2561 693,2553" fill="#173D63"/>
+<rect x="695.5" y="2534" width="272.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2550" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">START_PHOTO_COUNTDOWN</text>
+<polyline points="685,2589 978,2589" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="978,2589 970,2585 970,2593" fill="#173D63"/>
+<rect x="700.5" y="2566" width="262.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2582" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">PHOTO_CAPTURE_STARTED</text>
+<polyline points="685,2621 978,2621" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="978,2621 970,2617 970,2625" fill="#173D63"/>
+<rect x="703.1" y="2598" width="256.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2614" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">CLIENT_PHOTO_CAPTURED</text>
+<polyline points="978,2653 1234,2653" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1234,2653 1226,2649 1226,2657" fill="#006E68"/>
+<rect x="996.4" y="2630" width="219.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1106.0" y="2646" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Kiểm tra và lưu ảnh JPEG</text>
+<polyline points="978,2681 685,2681" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="685,2681 693,2685 693,2677" fill="#006E68"/>
+<rect x="740.2" y="2658" width="182.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2674" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">PHOTO_CAPTURED</text>
+<rect x="72" y="2687" width="1776" height="28" rx="5" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="83" y="2707" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Chia sẻ LAN</text>
+<text x="255.46875" y="2707" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Ảnh đã lưu kèm QR trỏ tới trang ảnh. Điện thoại cần truy cập được HTTP của gương.</text>
+<polyline points="685,2742 1733,2742" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1733,2742 1725,2738 1725,2746" fill="#173D63"/>
+<rect x="994.8" y="2719" width="428.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1209.0" y="2735" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Hiển thị QR cho một ảnh • link có chữ ký và thời hạn</text>
+<polyline points="1733,2774 978,2774" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="978,2774 986,2778 986,2770" fill="#173D63"/>
+<rect x="1189.1" y="2751" width="332.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1355.5" y="2767" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">HTTP GET • xem hoặc tải ảnh từ gương</text>
+<polyline points="978,2806 1733,2806" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="1733,2806 1725,2802 1725,2810" fill="#173D63"/>
+<rect x="1246.8" y="2783" width="217.5" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1355.5" y="2799" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Trang ảnh hoặc tệp JPEG</text>
+<rect x="72" y="2820" width="1776" height="28" rx="5" fill="#F1EBFC" stroke="none" stroke-width="1"/>
+<text x="83" y="2840" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="700" text-anchor="start">ALT  ·  Chia sẻ R2</text>
+<text x="242.25" y="2840" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Ảnh vẫn lưu tại chỗ; worker cập nhật QR sau khi tải lên. Upload lỗi thì giữ bản gốc và báo lỗi chia sẻ.</text>
+<polyline points="978,2871 1475,2871" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,2871 1467,2867 1467,2875" fill="#6242A6"/>
+<rect x="995.1" y="2848" width="462.8" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1226.5" y="2864" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Upload ảnh lên R2 riêng tư; backend tạo URL ký 15 phút</text>
+<polyline points="978,2901 685,2901" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="685,2901 693,2905 693,2897" fill="#6242A6"/>
+<rect x="722.6" y="2878" width="217.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="831.5" y="2894" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">PHOTO_SHARE_READY</text>
+<polyline points="685,2931 1733,2931" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1733,2931 1725,2927 1725,2935" fill="#173D63"/>
+<rect x="1090.5" y="2908" width="236.9" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1209.0" y="2924" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Hiển thị QR với link tải đã ký</text>
+<polyline points="1733,2961 1475,2961" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,2961 1483,2965 1483,2957" fill="#6242A6"/>
+<rect x="1523.6" y="2938" width="160.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1604.0" y="2954" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">HTTPS GET từ R2</text>
+<polyline points="1475,2991 1733,2991" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="1733,2991 1725,2987 1725,2995" fill="#6242A6"/>
+<rect x="1544.8" y="2968" width="118.4" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1604.0" y="2984" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Trả tệp JPEG</text>
+<rect x="72" y="3002" width="1776" height="31" rx="6" fill="#F8FAFD" stroke="#C9D7E3" stroke-width="1"/>
+<text x="84" y="3023" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">QR được tạo ngay trên gương. Nhánh R2 chạy độc lập với Dashboard PC.</text>
+<rect x="52" y="3058" width="1816" height="523" rx="16" fill="#FFFFFF" stroke="#C9D7E3" stroke-width="1.2"/>
+<rect x="72" y="3077" width="38" height="35" rx="8" fill="#006E68" stroke="none" stroke-width="1"/>
+<text x="91" y="3101" fill="#FFFFFF" font-family="Arial, Liberation Sans, sans-serif" font-size="21" font-weight="700" text-anchor="middle">D</text>
+<text x="124" y="3102" fill="#102334" font-family="Arial, Liberation Sans, sans-serif" font-size="29" font-weight="700" text-anchor="start">Đồng bộ lịch và gửi số liệu vận hành</text>
+<text x="1843" y="3100" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="end">Tác vụ nền độc lập • chỉ chạy khi cấu hình Dashboard</text>
+<rect x="74" y="3121" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="185" y="3141" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Hệ thống Pi</text>
+<text x="185" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">CPU, RAM, nhiệt và metrics</text>
+<rect x="332" y="3121" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="443" y="3141" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Dashboard Agent</text>
+<text x="443" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Tiến trình backend Python</text>
+<rect x="590" y="3121" width="222" height="50" rx="8" fill="#F1EBFC" stroke="none" stroke-width="1"/>
+<text x="701" y="3141" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Dashboard API</text>
+<text x="701" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">PC ngoài repo</text>
+<rect x="848" y="3121" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="959" y="3141" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Bản sao lịch</text>
+<text x="959" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">ICS có revision/hash</text>
+<rect x="1106" y="3121" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1217" y="3141" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">MagicMirror UI</text>
+<text x="1217" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Widget lịch</text>
+<rect x="1364" y="3121" width="222" height="50" rx="8" fill="#E8F6F2" stroke="none" stroke-width="1"/>
+<text x="1475" y="3141" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Điều phối Python</text>
+<text x="1475" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Nhận lệnh về lịch</text>
+<rect x="1622" y="3121" width="222" height="50" rx="8" fill="#EAF3FD" stroke="none" stroke-width="1"/>
+<text x="1733" y="3141" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="19" font-weight="700" text-anchor="middle">Người dùng</text>
+<text x="1733" y="3161" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="16" font-weight="400" text-anchor="middle">Hỏi hoặc làm mới lịch</text>
+<polyline points="185,3172 185,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="443,3172 443,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="701,3172 701,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="959,3172 959,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1217,3172 1217,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1475,3172 1475,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,3172 1733,3531" fill="none" stroke="#B6C7D7" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 5"/>
+<polyline points="1733,3202 1475,3202" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,3202 1483,3206 1483,3198" fill="#173D63"/>
+<rect x="1526.4" y="3179" width="155.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1604.0" y="3195" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nói “cập nhật lịch”</text>
+<polyline points="1475,3234 443,3234" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="443,3234 451,3238 451,3230" fill="#006E68"/>
+<rect x="762.9" y="3211" width="392.1" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="959.0" y="3227" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nếu làm mới theo lệnh: yêu cầu exchange ngay</text>
+<polyline points="443,3266 185,3266" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="185,3266 193,3270 193,3262" fill="#173D63"/>
+<rect x="228.4" y="3243" width="171.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="314.0" y="3259" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Lấy số liệu hệ thống</text>
+<polyline points="443,3298 701,3298" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="701,3298 693,3294 693,3302" fill="#6242A6"/>
+<rect x="480.2" y="3275" width="183.5" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="572.0" y="3291" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">POST • số liệu + ACK</text>
+<polyline points="701,3330 443,3330" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="443,3330 451,3334 451,3326" fill="#6242A6"/>
+<rect x="466.5" y="3307" width="211.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="572.0" y="3323" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Bundle lịch mới hoặc null</text>
+<polyline points="443,3362 959,3362" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="959,3362 951,3358 951,3366" fill="#006E68"/>
+<rect x="535.5" y="3339" width="331.0" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="701.0" y="3355" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Nếu có lịch mới: kiểm tra và ghi bản sao</text>
+<polyline points="443,3394 1217,3394" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1217,3394 1209,3390 1209,3398" fill="#173D63"/>
+<rect x="593.2" y="3371" width="473.7" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="830.0" y="3387" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">CALENDAR_SYNC • cập nhật widget theo dữ liệu hiển thị</text>
+<polyline points="443,3426 701,3426" fill="none" stroke="#6242A6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="701,3426 693,3422 693,3430" fill="#6242A6"/>
+<rect x="452.9" y="3403" width="238.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="572.0" y="3419" fill="#6242A6" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Vòng sau ACK revision/hash</text>
+<polyline points="1733,3458 1475,3458" fill="none" stroke="#173D63" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1475,3458 1483,3462 1483,3454" fill="#173D63"/>
+<rect x="1507.9" y="3435" width="192.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1604.0" y="3451" fill="#173D63" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Hỏi lịch bằng giọng nói</text>
+<polyline points="1475,3490 959,3490" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="959,3490 967,3494 967,3486" fill="#006E68"/>
+<rect x="1105.4" y="3467" width="223.2" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1217.0" y="3483" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Đọc lịch từ bản sao cục bộ</text>
+<polyline points="959,3522 1475,3522" fill="none" stroke="#006E68" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="1475,3522 1467,3518 1467,3526" fill="#006E68"/>
+<rect x="1067.7" y="3499" width="298.6" height="19" rx="3" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<text x="1217.0" y="3515" fill="#006E68" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="middle">Trả sự kiện lịch để hiển thị hoặc đọc</text>
+<rect x="72" y="3540" width="1776" height="31" rx="6" fill="#F8FAFD" stroke="#C9D7E3" stroke-width="1"/>
+<text x="84" y="3561" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="17" font-weight="400" text-anchor="start">Pi chủ động POST /api/v1/mirrors/exchange mỗi 1 giây mặc định; kiểm tra lịch khi khởi động và mỗi 60 giây. Mất PC/mạng giữ bản lịch đã lưu.</text>
+<polyline points="55,3605 97,3605" fill="none" stroke="#173D63" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="97,3605 88,3601 88,3609" fill="#173D63"/>
+<text x="110" y="3611" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="start">Lệnh / sự kiện</text>
+<polyline points="292,3605 334,3605" fill="none" stroke="#006E68" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<polygon points="334,3605 325,3601 325,3609" fill="#006E68"/>
+<text x="347" y="3611" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="start">Dữ liệu trả về / xác nhận</text>
+<text x="699" y="3611" fill="#405669" font-family="Arial, Liberation Sans, sans-serif" font-size="18" font-weight="400" text-anchor="start">ALT = nhánh thay thế   •   OPT = có điều kiện   •   LOOP = lặp   •   REF = xem phân đoạn liên quan</text>
+</svg>

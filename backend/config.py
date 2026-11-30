@@ -1,17 +1,16 @@
 """Repository configuration entry point. Environment variables always win."""
 import os
-from pathlib import Path
 from dataclasses import dataclass
 from urllib.parse import urlsplit
-
-ROOT = Path(__file__).resolve().parent.parent
+from backend.paths import BACKEND_DIR, PROJECT_ROOT
 
 def load_environment():
     try:
         from dotenv import load_dotenv
     except ImportError:
         return
-    load_dotenv(ROOT / '.env', override=False)
+    env_file = BACKEND_DIR / '.env'
+    load_dotenv(env_file if env_file.exists() else PROJECT_ROOT / '.env', override=False)
 
 load_environment()
 
@@ -55,7 +54,7 @@ class Settings:
             if not math.isfinite(value) or value < 0: raise ValueError('Invalid ' + name)
         for name in ('PHOTO_MIN_FREE_MB', 'TTS_CACHE_MAX_MB', 'MUSIC_CACHE_MAX_MB', 'PHOTO_LINK_TTL'):
             int(os.getenv(name, '1'))
-        for name in ('PHOTO_PUBLIC_BASE_URL', 'MEDIA_PUBLIC_BASE_URL', 'CALENDAR_ICAL_URL'):
+        for name in ('PHOTO_PUBLIC_BASE_URL', 'CALENDAR_ICAL_URL'):
             value = os.getenv(name, '')
             if value:
                 parsed = urlsplit(value)

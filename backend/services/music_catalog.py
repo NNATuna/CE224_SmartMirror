@@ -151,7 +151,7 @@ def _quality(record):
     return score
 
 
-def select(records, title='', artist=''):
+def select(records, title='', artist='', *, prefer_first_exact=False):
     title_key, performer = _core(title), artist_key(artist)
     if title and not title_key:
         return None
@@ -184,6 +184,8 @@ def select(records, title='', artist=''):
         else:
             artist_score = 1. if candidate_artist else .85
         result = dict(record, match_kind='artist_unverified' if unverified else kind)
+        if prefer_first_exact and not performer and kind == 'exact':
+            return result
         if unverified:
             result['match_notice'] = 'Đang mở bản có sẵn trên máy; chưa xác nhận được nghệ sĩ.'
         matched.append((.8 * title_score + .2 * artist_score + _quality(record), kind, result))

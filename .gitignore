@@ -55,18 +55,18 @@ Temporary Items
 .Trash-*
 
 # Keep the project's custom module; third-party modules remain local.
-/modules/*
-!/modules/.gitkeep
-!/modules/MMM-StateControl/
-!/modules/MMM-DashboardCalendar/
-/modules/MMM-StateControl/music/*
-!/modules/MMM-StateControl/music/.gitkeep
+/frontend/modules/*
+!/frontend/modules/.gitkeep
+!/frontend/modules/MMM-StateControl/
+!/frontend/modules/MMM-DashboardCalendar/
+/frontend/modules/MMM-StateControl/music/*
+!/frontend/modules/MMM-StateControl/music/.gitkeep
 
 # Ignore users config file but keep the samples.
-/config/*
-!/config/basepath.js
-!/config/config.js.sample
-!/config/custom.css.sample
+/frontend/config/*
+!/frontend/config/basepath.js
+!/frontend/config/config.js.sample
+!/frontend/config/custom.css.sample
 
 # Vim
 ## swap
@@ -79,7 +79,7 @@ Temporary Items
 *.bak
 
 # Ignore positions file (#3518)
-js/positions.js
+/frontend/js/positions.js
 
 # Ignore lock files other than package-lock.json
 pnpm-lock.yaml
@@ -95,13 +95,13 @@ tests/**/.tmp/
 screen_shot/
 
 # Generated data and local recordings (already tracked files need separate handling).
-/data/tts_cache/
-/data/calendar/
+/backend/data/tts_cache/
+/backend/data/calendar/
 /backend/services/calendar_cache.ics
-/test/records/
-/test/*.wav
+/verification/manual/records/
+/verification/manual/*.wav
 /test_*.wav
-/reports/exports/
+/verification/reports/exports/
 
 # Local agent/account configuration is not project source.
 /.agents/
@@ -111,7 +111,9 @@ screen_shot/
 # Virtual Environment & Python cache
 .MMvenv/
 .MMenv/
+.venv/
 venv/
 __pycache__/
 *.pyc
+.pytest_cache/
 

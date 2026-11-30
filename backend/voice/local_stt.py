@@ -34,10 +34,9 @@ except ImportError:
     sherpa_onnx = None
     HAS_SHERPA_ONNX = False
 
-# Đường dẫn mặc định tới thư mục models/stt
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, "..", ".."))
-DEFAULT_MODEL_DIR = os.path.join(PROJECT_ROOT, "models", "stt")
+from backend.paths import MODELS_DIR, model_path
+
+DEFAULT_MODEL_DIR = str(MODELS_DIR / "stt")
 FALLBACK_MODEL_DIR = r"E:\Projects\VietnameseSpeech2Text\Zipformer-30M-RNNT-6000h"
 
 class LocalSTT:
@@ -59,7 +58,8 @@ class LocalSTT:
             num_threads: Số luồng CPU sử dụng (mặc định 4 nhân tương ứng 4 nhân Pi 5)
             decoding_method: "greedy_search" (nhanh nhất) hoặc "modified_beam_search"
         """
-        self.model_dir = model_dir or os.getenv('STT_MODEL_DIR') or self._find_model_dir()
+        configured = os.getenv('STT_MODEL_DIR')
+        self.model_dir = model_dir or (str(model_path(configured)) if configured else self._find_model_dir())
         self.num_threads = num_threads
         self.decoding_method = decoding_method
         self.recognizer: Optional[sherpa_onnx.OfflineRecognizer] = None
@@ -118,8 +118,6 @@ class LocalSTT:
             if os.path.exists(p):
                 tokens_path = p
                 break
-
-        bpe_path = os.path.join(self.model_dir, "bpe.model")
 
         if not (encoder_path and decoder_path and joiner_path and tokens_path):
             print(f"[⚠️ LocalSTT] Thiếu tệp mô hình trong: {self.model_dir}")

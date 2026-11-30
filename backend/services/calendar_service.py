@@ -2,7 +2,7 @@
 import datetime
 import hashlib
 from pathlib import Path
-from backend.config import ROOT
+from backend.paths import DATA_DIR
 import os
 import re
 import threading
@@ -31,7 +31,7 @@ class CalendarService:
         if self.ical_url and not self.ical_url.startswith('https://'):
             raise ValueError('Calendar feed requires HTTPS')
         identity = hashlib.sha256(self.ical_url.encode()).hexdigest()[:16]
-        self.cache_file = cache_file or str(ROOT / 'data' / 'calendar' / (identity + '.ics'))
+        self.cache_file = cache_file or str(DATA_DIR / 'calendar' / (identity + '.ics'))
         self.tz = mirror_timezone()
         self.cached_content = ''
         self.last_fetch_time = 0

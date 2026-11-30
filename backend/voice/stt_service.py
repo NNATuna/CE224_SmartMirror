@@ -21,6 +21,7 @@ Hệ thống chuyển đổi giọng nói thành văn bản Hybrid (Cloud-First 
 """
 
 import io
+from backend.config import load_environment
 from backend.utils.execution import budget, remaining, call_sync, setting, sdk_http_options, check_budget, retryable
 import json
 import os
@@ -40,18 +41,7 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# Đảm bảo sys.path chứa PROJECT_ROOT
-CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
-PROJECT_ROOT = os.path.abspath(os.path.join(CURRENT_DIR, "..", ".."))
-if PROJECT_ROOT not in sys.path:
-    sys.path.insert(0, PROJECT_ROOT)
-
-# Tải cấu hình biến môi trường từ .env
-try:
-    from dotenv import load_dotenv
-    load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
-except ImportError:
-    pass
+load_environment()
 
 # Import LocalSTT engine làm fallback offline
 from backend.voice.local_stt import LocalSTT, get_local_stt
@@ -96,6 +86,7 @@ class HybridSTT:
         """
         self.provider = (provider or os.getenv("STT_PROVIDER", "auto")).lower()
         self.groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
+        self.groq_model = os.getenv("GROQ_STT_MODEL", "").strip() or "whisper-large-v3"
         self.gemini_api_key = os.getenv("GEMINI_API_KEY", "").strip()
 
         # Bộ nhận dạng Google SpeechRecognition
@@ -132,7 +123,9 @@ class HybridSTT:
         return sources
 
     def _print_status(self):
-        print(f"[HybridSTT] Provider={self.provider}; configured={','.join(self.configured_sources()) or 'none'}; cloud not probed")
+        sources = self.configured_sources()
+        groq = f"; groq_model={self.groq_model}" if 'groq' in sources else ""
+        print(f"[HybridSTT] Provider={self.provider}; configured={','.join(sources) or 'none'}{groq}; cloud not probed")
 
     @staticmethod
     def samples_to_wav_bytes(samples: np.ndarray, sample_rate: int = 16000) -> bytes:
@@ -242,7 +235,7 @@ class HybridSTT:
         return t
 
     def _transcribe_groq(self, wav_bytes: bytes) -> Optional[str]:
-        """Gửi audio lên Groq Whisper Large v3 (Độ trễ ~0.25s)"""
+        """Gửi audio lên model Whisper được cấu hình cho Groq."""
         if not HAS_REQUESTS or not self.groq_api_key:
             return None
 
@@ -254,7 +247,7 @@ class HybridSTT:
             "file": ("speech.wav", wav_bytes, "audio/wav")
         }
         data = {
-            "model": "whisper-large-v3",
+            "model": self.groq_model,
             "language": "vi",
             "temperature": "0.0",
             "response_format": "json"
@@ -446,11 +439,13 @@ def get_stt_engine(provider: Optional[str] = None) -> HybridSTT:
 if __name__ == "__main__":
     print("=== KIỂM THỬ HYBRID STT SERVICE ===")
     engine = get_stt_engine()
-    test_wav = os.path.join(PROJECT_ROOT, "test", "last_command.wav")
+    from backend.paths import MANUAL_TEST_DIR
+
+    test_wav = MANUAL_TEST_DIR / "records" / "latest.wav"
     if os.path.exists(test_wav):
         print(f"[+] Kiểm thử nhận diện với tệp: {test_wav}")
         text, dur = engine.transcribe_wav(test_wav)
         print(f"[+] Kết quả cuối cùng: '{text}' (thời gian: {dur:.3f}s)")
     else:
-        print("[!] Không tìm thấy tệp test/last_command.wav để thử nghiệm.")
+        print(f"[!] Không tìm thấy tệp {test_wav} để thử nghiệm.")
 

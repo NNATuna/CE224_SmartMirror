@@ -2,10 +2,15 @@
 import math
 import re
 import random
+import unicodedata
+from backend.services.holiday_service import HOLIDAY_NAMES, holiday_intent
+from backend.services.weather_service import known_weather_location
 from backend.utils.text import _remove_vietnamese_accents
 
 ACTIONS = {'NONE', 'COUNTDOWN_HOLIDAY', 'TAKE_PHOTO', 'CANCEL_PHOTO', 'SEARCH',
            'PLAY_MEDIA', 'SMART_HOME', 'SYSTEM', 'SHOW_WEATHER', 'GET_TIME', 'GET_DATE', 'GET_CALENDAR', 'REFRESH_CALENDAR'}
+INTENT_TEXT_FIELDS = ('response_text', 'query', 'title', 'artist', 'target', 'image_url',
+                      'caption', 'entity_name', 'summary', 'scientific_name', 'english_keyword')
 OFFLINE_JOKES = ["Vợ nhắn cho chồng: 'Anh đi làm về ghé chợ mua 1 ký tôm, nếu thấy có trứng thì mua 2 ký nhé!' "
  "Chồng mua về 2 ký tôm. Vợ thắc mắc sao mua nhiều vậy, chồng hớn hở đáp: 'Vì con nào cũng có "
  "trứng em à!'",
@@ -22,17 +27,87 @@ OFFLINE_JOKES = ["Vợ nhắn cho chồng: 'Anh đi làm về ghé chợ mua 1 k
 
 CONTROL = {'TAKE_PHOTO', 'PLAY_MEDIA', 'SMART_HOME', 'SYSTEM', 'SEARCH', 'REFRESH_CALENDAR'}
 
+_CONCEPT_DEFINITIONS = {
+    'du bao thoi tiet': 'Dự báo thời tiết là việc ước tính các điều kiện như nhiệt độ, mưa và gió trong thời gian tới.',
+    'thoi tiet': 'Thời tiết là trạng thái của khí quyển tại một địa điểm và thời điểm nhất định. '
+                  'Nó bao gồm nhiệt độ, độ ẩm, gió, mây và mưa.',
+    'nhiet do': 'Nhiệt độ là đại lượng cho biết một vật hoặc môi trường nóng hay lạnh đến mức nào.',
+    'thoi khoa bieu': 'Thời khóa biểu là bảng sắp xếp các môn học hoặc hoạt động theo ngày và giờ.',
+    'lich trinh': 'Lịch trình là kế hoạch sắp xếp các hoạt động, công việc hoặc chuyến đi theo thời gian.',
+    'lich hoc': 'Lịch học cho biết các buổi học diễn ra khi nào và thường kèm môn học hoặc địa điểm.',
+    'lich': 'Lịch là hệ thống sắp xếp ngày, tháng và năm, cũng được dùng để ghi các sự kiện theo thời gian.',
+}
+_CONCEPT_QUESTION = re.compile(
+    rf'^(?:hay |vui long |lam on |ban |cho toi biet |giai thich (?:cho toi )?)*'
+    rf'(?P<term>{"|".join(_CONCEPT_DEFINITIONS)}) '
+    r'(?:(?P<definition>la gi|(?:co )?nghia la gi|duoc dinh nghia (?:nhu )?the nao)'
+    r'|(?:va khi hau )?(?:co gi khac nhau|khac (?:.+ )?(?:(?:nhu )?the nao|ra sao)))\b'
+)
+_WEEKDAY = r'(?:thu (?:hai|ba|tu|nam|sau|bay|[2-7])|chu nhat)'
+_DAY = (
+    rf'(?:hom nay|hom qua|(?:ngay )?(?:mai|mot)|ngay kia|tuan (?:nay|toi|sau)'
+    rf'|{_WEEKDAY}(?: tuan (?:nay|toi|sau))?'
+    r'|ngay \d{1,2}(?:[ /](?:thang )?\d{1,2})?(?:[ /](?:nam )?\d{4})?)'
+)
+_SCHEDULE = r'(?:lich(?: hoc| trinh| lam viec| ca nhan)?|thoi khoa bieu|tiet hoc|thoi gian hoc)'
+_SCHEDULE_REQUEST = re.compile(
+    rf'(?:(?:xem |cho toi (?:xem|biet) )?{_SCHEDULE}(?: {_DAY})?'
+    rf'|{_DAY} (?:co )?(?:{_SCHEDULE}|hoc)(?: gi| khong)?)'
+)
+_WEATHER_REQUEST = re.compile(
+    rf'(?:{_DAY} )?(?:xem |cho toi biet )?(?:du bao thoi tiet|thoi tiet|nhiet do)(?: (?P<detail>.+))?'
+)
+_WEATHER_QUESTION = r'(?:bao nhieu|(?:nhu )?the nao|ra sao|co mua khong|nong khong|lanh khong)'
+
+
+def _weather_request(text):
+    """Return the canonical place for a clear lookup, or an empty default place."""
+    if re.fullmatch(rf'(?:{_DAY} )?(?:co mua khong|nong khong|lanh khong)', text):
+        return ''
+    request = _WEATHER_REQUEST.fullmatch(text)
+    if not request:
+        return None
+    detail = request['detail'] or ''
+    if not detail or re.fullmatch(rf'(?:{_DAY}(?: {_WEATHER_QUESTION})?|{_WEATHER_QUESTION})', detail):
+        return ''
+    place = re.sub(rf'^(?:{_DAY} )?(?:o |tai )?', '', detail)
+    place = re.sub(rf'(?: {_DAY})?(?: {_WEATHER_QUESTION})?$', '', place)
+    known = known_weather_location(place)
+    return known[2] if known else None
+
 
 def normalized(text):
     return re.sub(r'\s+', ' ', _remove_vietnamese_accents(text or '').lower()).strip(' .,!?')
 
 
 def is_negated(text):
-    return bool(re.search(r'\b(dung|khong|khoi)\s+(?:(?:can|nen|duoc|muon)\s+)?(?:bat|mo|tat|dong|khoa|tang|giam|chup|phat|nghe|tim|ke|noi|cap nhat|lam moi|dong bo|tai lai)\b|^(?:toi )?(?:khong muon|dung|khoi)\b', normalized(text)))
+    original = unicodedata.normalize('NFC', text or '').lower().strip()
+    if re.fullmatch(
+        r'(?:hãy |vui lòng |làm ơn |bạn |giúp tôi )*dừng (?:phát )?(?:nhạc|bài hát)'
+        r'(?: đi| nhé| nha| với| giúp tôi| cho tôi)?[ .,!?]*', original
+    ):
+        return False
+    folded = re.sub(r'^(?:hay |vui long |lam on |ban |giup toi )+', '', normalized(text))
+    return bool(re.search(
+        r'\b(dung|khong|khoi)\s+(?:(?:can|nen|duoc|muon)\s+)?'
+        r'(?:bat|mo|tat|dong|khoa|tang|giam|chup|phat|nghe|tim|ke|noi|cap nhat|lam moi|dong bo|tai lai)\b'
+        r'|^(?:toi )?(?:khong muon|dung|khoi)\b', folded
+    ))
 
 
 def safe_reply(text='Tôi chưa hiểu rõ yêu cầu. Bạn nói cụ thể hơn nhé.'):
     return {'action': 'NONE', 'response_text': text}
+
+
+def is_concept_question(text):
+    return bool(_CONCEPT_QUESTION.match(normalized(text)))
+
+
+def offline_concept_reply(text):
+    match = _CONCEPT_QUESTION.match(normalized(text))
+    if match and match.group('definition'):
+        return safe_reply(_CONCEPT_DEFINITIONS[match.group('term')])
+    return None
 
 
 def validate_intent(value, user_text=''):
@@ -43,13 +118,26 @@ def validate_intent(value, user_text=''):
     if action not in ACTIONS:
         return None
     d['action'] = action
-    for key in ('response_text', 'query', 'title', 'artist', 'target', 'image_url', 'audio_url',
-                'caption', 'entity_name', 'summary', 'scientific_name', 'english_keyword'):
+    for key in INTENT_TEXT_FIELDS:
         if key in d and d[key] is not None and not isinstance(d[key], str):
             return None
     if 'facts' in d and (not isinstance(d['facts'], list) or not all(isinstance(x, str) for x in d['facts'])):
         return None
     if action in CONTROL and is_negated(user_text):
+        return None
+    if action != 'NONE' and is_concept_question(user_text):
+        return None
+    holiday_id = d.get('holiday_id')
+    holiday_year = d.get('holiday_year')
+    if action == 'COUNTDOWN_HOLIDAY' or holiday_id is not None:
+        if action not in ('GET_DATE', 'COUNTDOWN_HOLIDAY') or not isinstance(holiday_id, str) or holiday_id not in HOLIDAY_NAMES:
+            return None
+        for field in ('holiday', 'days_left', 'target_date', 'status', 'source'):
+            d.pop(field, None)
+        d['response_text'] = ''
+    if action in ('GET_DATE', 'COUNTDOWN_HOLIDAY') and re.search(r'\bla gi\b', normalized(user_text)):
+        return None
+    if holiday_year is not None and (holiday_id is None or type(holiday_year) is not int or not 1 <= holiday_year <= 9999):
         return None
     if action == 'SYSTEM':
         keys = [k for k in ('state', 'volume', 'volume_delta') if d.get(k) is not None]
@@ -80,7 +168,7 @@ def validate_intent(value, user_text=''):
         if d['target'] == 'web_image' and not (d.get('query') or '').strip():
             return None
     elif action == 'PLAY_MEDIA':
-        if d.get('state') not in ('playing', 'paused', 'stopped', 'pause', 'stop'):
+        if d.get('state') not in ('playing', 'paused', 'stopped', 'pause', 'stop', 'resume'):
             return None
     elif action == 'TAKE_PHOTO':
         if type(d.get('countdown', 3)) is not int or not 1 <= d.get('countdown', 3) <= 10:
@@ -88,15 +176,19 @@ def validate_intent(value, user_text=''):
     elif action == 'SHOW_WEATHER':
         d.setdefault('query', '')
     d.setdefault('response_text', '')
-    if action in ('NONE', 'COUNTDOWN_HOLIDAY') and not (d.get('response_text') or '').strip():
+    if action == 'NONE' and not (d.get('response_text') or '').strip():
         return None
     return d
 
 
 def fast_intent(text, previous=None):
     t = normalized(text)
+    if _CONCEPT_QUESTION.match(t):
+        return None
     t = re.sub(r'^(?:hay |vui long |lam on |ban |giup toi )+', '', t)
-    t = re.sub(r' (?:di|nhe|nha|nao|voi|giup toi|cho toi)$', '', t)
+    polite_suffix = re.search(r' (?:di|nhe|nha|voi|giup toi|cho toi)$|(?<!the)(?<!ngay) nao$', t)
+    if polite_suffix:
+        t = t[:polite_suffix.start()]
     previous = previous or {}
     if t in ('xin chao', 'chao ban', 'chao guong'):
         return safe_reply('Chào bạn! Tôi có thể giúp gì cho bạn?')
@@ -109,36 +201,49 @@ def fast_intent(text, previous=None):
             return {'action': 'PLAY_MEDIA', 'state': 'playing', 'title': '',
                     'artist': previous.get('artist', ''), 'response_text': 'Đang tìm bài khác.'}
         return safe_reply('Bạn muốn nghe nhạc của ca sĩ nào?')
-    if re.fullmatch(r'(?:ngay )?(?:mai|mot|thu .+)(?: thi sao)?', t):
+    if re.fullmatch(rf'(?:(?:ngay )?(?:mai|mot)|{_WEEKDAY})(?: thi sao)?', t):
         if previous.get('action') in ('SHOW_WEATHER', 'GET_DATE', 'GET_CALENDAR'):
             return {'action': previous['action'], 'query': previous.get('query', '') if previous['action'] == 'SHOW_WEATHER' else text,
                     'response_text': ''}
         return safe_reply('Bạn muốn hỏi thời tiết, ngày tháng hay lịch trình vào ngày đó?')
     if re.fullmatch(r'(?:tat|dong|huy|dung|ngung|khong|dung) (?:camera|may anh|chup(?: anh)?|soi guong)(?: nua)?', t):
         return {'action': 'CANCEL_PHOTO', 'response_text': 'Đang hủy camera.'}
-    if is_negated(t):
+    if is_negated(text):
         # Never turn a negated or ambiguous command into an opposite physical action.
         return safe_reply('Tôi sẽ không thực hiện thao tác đó.')
     if re.fullmatch(r'(?:cap nhat|lam moi|dong bo|tai lai|refresh) (?:lai )?(?:lich(?: hoc| trinh| lam viec| ca nhan)?|thoi khoa bieu)(?: moi nhat)?', t):
         return {'action': 'REFRESH_CALENDAR', 'response_text': ''}
     if re.fullmatch(r'(?:bay gio |hien tai )?(?:la )?(?:may gio(?: roi)?|xem gio)|gio roi', t):
         return {'action': 'GET_TIME', 'response_text': ''}
-    if re.match(r'^(?:xem )?lich(?:\s|$)', t) or re.search(r'\b(lich (hoc|trinh|lam viec)|thoi khoa bieu|tiet hoc|thoi gian hoc)\b', t) or re.fullmatch(r'(?:hom nay|ngay mai|thu .+) (?:co )?hoc (?:gi|khong)', t):
+    if _SCHEDULE_REQUEST.fullmatch(t):
         return {'action': 'GET_CALENDAR', 'query': text, 'response_text': ''}
-    if re.fullmatch(r'(?:hom nay|ngay mai|ngay mot|thu .+|ngay \d[\d /a-z]*)?\s*(?:la )?(?:thu may|ngay may|ngay bao nhieu)(?: roi)?|xem ngay|ngay hom nay', t):
+    if holiday := holiday_intent(t):
+        return holiday
+    if re.fullmatch(rf'(?:{_DAY} )?(?:la )?(?:thu may|ngay may|ngay bao nhieu)(?: roi)?|xem ngay|ngay hom nay', t):
         return {'action': 'GET_DATE', 'query': text, 'response_text': ''}
-    if re.match(r'^(?:xem |cho toi biet )?(?:thoi tiet|nhiet do|du bao thoi tiet)\b', t) or re.fullmatch(r'(?:hom nay |(?:ngay )?mai )?(?:co mua khong|nong khong|lanh khong)', t):
-        location = re.search(r'\b(?:tại|ở)\s+(.+)', text, re.I)
-        return {'action': 'SHOW_WEATHER', 'query': location.group(1).strip() if location else '', 'response_text': ''}
+    location = _weather_request(t)
+    if location is not None:
+        return {'action': 'SHOW_WEATHER', 'query': location, 'response_text': ''}
     if re.fullmatch(r'(?:chup|chop)(?: anh| hinh)?|(?:mo|bat) (?:camera|may anh)|soi guong|selfie', t):
         return {'action': 'TAKE_PHOTO', 'countdown': 3, 'response_text': ''}
     if re.fullmatch(r'(?:day la (?:cai )?gi|nhan dien(?: vat the)?|quet (?:camera|do vat)|xem vat the)', t):
         return {'action': 'SEARCH', 'target': 'camera', 'response_text': ''}
-    image = re.fullmatch(r'(?:tim (?:kiem )?(?:anh|hinh(?: anh)?)|xem (?:anh|hinh)|cho (?:toi )?xem anh)\s+(?:ve\s+)?(.+)', t)
+    image = re.fullmatch(r'(?:tim (?:kiem )?|xem |cho (?:toi )?xem )(?:anh|hinh(?: anh)?)\s+(?:ve\s+)?(.+)', t)
     if image:
-        return {'action': 'SEARCH', 'target': 'web_image', 'query': image.group(1), 'response_text': ''}
-    if re.fullmatch(r'(?:tat|dung|tam dung|ngung) (?:nhac|bai hat)|stop music|pause music', t):
-        return {'action': 'PLAY_MEDIA', 'state': 'stopped', 'title': '', 'artist': '', 'response_text': ''}
+        # Match the command without accents, then take the query from the transcript.
+        original = unicodedata.normalize('NFC', text)
+        words = ' '.join(original.split()).strip(' .,!?').split()
+        if polite_suffix:
+            words = words[:-len(polite_suffix.group().split())]
+        query = ' '.join(words[-len(image.group(1).split()):])
+        return {'action': 'SEARCH', 'target': 'web_image', 'query': query, 'response_text': ''}
+    for state, pattern in (
+        ('paused', r'tam dung (?:nhac|bai hat)|pause music'),
+        ('stopped', r'(?:tat|dung|ngung) (?:phat )?(?:nhac|bai hat)|stop music'),
+        ('resume', r'(?:tiep tuc|phat tiep) (?:phat )?(?:nhac|bai hat)|resume music'),
+    ):
+        if re.fullmatch(pattern, t):
+            return {'action': 'PLAY_MEDIA', 'state': state, 'title': '', 'artist': '', 'response_text': ''}
     music = re.fullmatch(r'(?:bat|mo|phat|nghe) (nhac|bai(?: hat)?|ca khuc)(?: (.+))?', t)
     if music:
         original = re.sub(r'^(?:hãy )?(?:bật|mở|phát|nghe) (?:nhạc|bài(?: hát)?|ca khúc)\s*', '', text.strip(), flags=re.I)
